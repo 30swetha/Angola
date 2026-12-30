@@ -1,26 +1,30 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { SegmentCode, BlockCode, Evaluation, LoanApplication, TelecomRechargeRecord, Equipment, SocialTagItem, SocialConsentRecord } from '../types';
+import { SegmentCode, BlockCode, Evaluation, LoanApplication, TelecomRechargeRecord, Equipment } from '../types';
 import { DEFAULT_EQUIPMENT } from '../data/seedData';
 import { getStoredEquipment, addCustomEquipment, deleteCustomEquipment, isSegmentEnabled } from '../lib/config';
 import { calculateCreditScore, DEFAULT_POINT_RULES } from '../lib/scoring';
 import { formatKz } from '../lib/money';
 import { saveEvaluation } from '../lib/evaluations';
 import { saveApplication, getActiveDraft, saveActiveDraft, clearActiveDraft, ApplicationDraft, getNextApplicationNo, getStoredApplications } from '../lib/loans';
+import { useAuth } from '../context/AuthContext';
 import { ScoreGauge } from '../components/ScoreGauge';
 import { Modal } from '../components/Modal';
-import { callAiTask } from '../lib/aiClient';
-import { DemoAdapter, extractSocialTagsKeywordFallback } from '../lib/socialAdapter';
+import {
+  OnboardingSpot,
+  StageIconCohorts,
+  StageIconUsage,
+  StageIconFeatures,
+  StageIconAnomaly,
+  StageIconPolicy,
+} from '../components/Illustrations';
+import { FetchProgressSequence, FetchStepItem } from '../components/FetchProgressSequence';
 import { predictCustomerSegment } from '../lib/segmentationService';
 import {
-  SEEDED_DEMO_CUSTOMERS,
-  SRC_TELECOM_RECHARGES,
-  demoProfileToScoringInputs,
-  normalizePhoneNumber,
+  lookupSubscribersInPostgres,
 } from '../lib/dataSources';
 import {
   CheckCircle2,
-  XCircle,
   Sparkles,
   ArrowRight,
   ArrowLeft,
@@ -44,7 +48,6 @@ import {
   SlidersHorizontal,
   Lock,
   FileText,
-  Share2,
 } from 'lucide-react';
 
 interface DataSourceTick {
@@ -57,6 +60,7 @@ interface DataSourceTick {
 export const NewEvaluation: React.FC = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
+  const { currentUser } = useAuth();
 
   // Wizard Step (1 to 6)
   const [currentStep, setCurrentStep] = useState<number>(1);
@@ -66,11 +70,11 @@ export const NewEvaluation: React.FC = () => {
 
   // Step 1: Customer Details & Data Sources Check
   const [customer, setCustomer] = useState({
-    fullName: 'Matthew Silva',
-    email: 'bhargownarravula777@gmail.com',
-    msisdn: '+244 923 000 101',
-    nationalId: '004819284MS31',
-    dateOfBirth: '1996-08-14',
+    fullName: '',
+    email: '',
+    msisdn: '',
+    nationalId: '',
+    dateOfBirth: '1995-01-01',
     simActivationDate: '2022-03-10',
     idSimMatch: true,
     maritalStatus: 'single',
@@ -79,18 +83,12 @@ export const NewEvaluation: React.FC = () => {
     dominantRegion6m: 'Luanda',
   });
 
-  // Social Profile State (Switchable, Consent-Based)
-  const [socialPlatform, setSocialPlatform] = useState<'Instagram' | 'Facebook'>('Instagram');
-  const [socialHandle, setSocialHandle] = useState<string>('thomas_mateus_demo');
-  const [socialConsentTicked, setSocialConsentTicked] = useState<boolean>(false);
-  const [isSimulatedLoginOpen, setIsSimulatedLoginOpen] = useState<boolean>(false);
-  const [isSocialAccountConnected, setIsSocialAccountConnected] = useState<boolean>(false);
-  const [isScanningSocial, setIsScanningSocial] = useState<boolean>(false);
-  const [socialTags, setSocialTags] = useState<SocialTagItem[]>([]);
-  const [isConsentWithdrawn, setIsConsentWithdrawn] = useState<boolean>(false);
-  const [socialScanError, setSocialScanError] = useState<string>('');
+  // Live PostgreSQL Subscribers State
+  const [pgSubscribers, setPgSubscribers] = useState<any[]>([]);
+  const [matchedPgSubscriber, setMatchedPgSubscriber] = useState<any | null>(null);
 
   const [isCheckingSources, setIsCheckingSources] = useState<boolean>(false);
+  const [checkStepIdx, setCheckStepIdx] = useState<number>(6);
   const [sourceTicks, setSourceTicks] = useState<DataSourceTick[]>([
     { source: 'Unitel Telecom CDR', found: true, tag: 'From Unitel', count: 30 },
     { source: 'Unitel Money Wallet', found: true, tag: 'From Unitel Money', count: 14 },
@@ -112,10 +110,8 @@ export const NewEvaluation: React.FC = () => {
 
   // Step 3: Parameter Inputs & Active Tab
   const [activeBlock, setActiveBlock] = useState<BlockCode>('P');
-  const [rechargeView, setRechargeView] = useState<'month' | 'quarter'>('month');
-  const [rechargeHistory, setRechargeHistory] = useState<TelecomRechargeRecord[]>(
-    SRC_TELECOM_RECHARGES['244923000101'] || []
-  );
+  const rechargeView: 'month' | 'quarter' = 'month';
+  const rechargeHistory: TelecomRechargeRecord[] = [];
   const [parameterInputs, setParameterInputs] = useState<Record<string, any>>({
     id_sim_match: 'yes',
     employment_status: 'other',
@@ -351,8 +347,6 @@ export const NewEvaluation: React.FC = () => {
         sim_tenure_months: simTenureMonths,
       },
       assets,
-      socialTags: socialTags.filter((t) => t.status === 'accepted'),
-      socialConsentWithdrawn: isConsentWithdrawn,
       dominantRegion6m: customer.dominantRegion6m || 'Luanda',
       city: customer.city || 'Luanda',
       incomeBandCode,
@@ -371,8 +365,6 @@ export const NewEvaluation: React.FC = () => {
     walletAvailable,
     parameterInputs,
     assets,
-    socialTags,
-    isConsentWithdrawn,
     incomeBandCode,
     customIncomeKz,
     equipmentList,
@@ -382,108 +374,114 @@ export const NewEvaluation: React.FC = () => {
     simTenureMonths,
   ]);
 
-  // Quick preset loader
-  const handleLoadPreset = async (phoneKey: string) => {
-    const profile = SEEDED_DEMO_CUSTOMERS[phoneKey];
-    if (!profile) return;
+  useEffect(() => {
+    lookupSubscribersInPostgres('')
+      .then((rows) => setPgSubscribers(rows))
+      .catch(() => setPgSubscribers([]));
+  }, []);
 
-    setCustomer({
-      fullName: profile.name,
-      email: profile.email || 'bhargownarravula777@gmail.com',
-      msisdn: profile.phone,
-      nationalId: profile.nationalId,
-      dateOfBirth: profile.dob,
-      simActivationDate: profile.simActivation,
-      idSimMatch: profile.telecom !== null,
-      maritalStatus: profile.marital_status || 'single',
-      occupation: profile.occupation || 'self-employed',
-      city: profile.city || 'Luanda',
-      dominantRegion6m: profile.dominant_region_6m || 'Luanda',
-    });
-
-    if (phoneKey === '244923000202') {
-      setSocialHandle('thomas_mateus_demo');
-    }
-
-    // Run short animated data check
-    await runDataSourceCheck(profile.phone, profile);
+  // Quick PostgreSQL subscriber loader
+  const handleLoadPgSubscriber = async (sub: any) => {
+    if (!sub) return;
+    setMatchedPgSubscriber(sub);
+    setCustomer((prev) => ({
+      ...prev,
+      fullName: prev.fullName || `Subscriber ${(sub.msisdn_hash || sub.imsi_hash).slice(0, 8)}`,
+      msisdn: sub.msisdn_hash || sub.imsi_hash,
+      city: sub.home_city || 'Luanda',
+      dominantRegion6m: sub.home_city || 'Luanda',
+    }));
+    await runDataSourceCheck(sub.msisdn_hash || sub.imsi_hash, sub);
   };
 
-  // Run animated data source check
-  const runDataSourceCheck = async (rawPhone: string, existingProfile?: any) => {
+  // Run real PostgreSQL data source check
+  const runDataSourceCheck = async (rawQuery: string, existingSub?: any) => {
     setIsCheckingSources(true);
-
-    const digits = normalizePhoneNumber(rawPhone);
-    const key = Object.keys(SEEDED_DEMO_CUSTOMERS).find((k) => digits.endsWith(k.slice(-9))) || '244923000101';
-    const profile = existingProfile || SEEDED_DEMO_CUSTOMERS[key] || SEEDED_DEMO_CUSTOMERS['244923000101'];
-
-    // Snappy sequential simulation
-    setTimeout(() => {
-      const inputs = demoProfileToScoringInputs(profile);
-      const records = SRC_TELECOM_RECHARGES[key] || [];
-      setRechargeHistory(records);
-      if (inputs.parameterInputs.recharge_view) {
-        setRechargeView(inputs.parameterInputs.recharge_view as 'month' | 'quarter');
+    setCheckStepIdx(1);
+    let step = 1;
+    const stepTimer = setInterval(() => {
+      step = Math.min(5, step + 1);
+      setCheckStepIdx(step);
+    }, 100);
+    try {
+      let sub = existingSub;
+      if (!sub) {
+        const items = await lookupSubscribersInPostgres(rawQuery);
+        sub = items[0] || null;
       }
-      setResolvedSegment(inputs.segmentCode);
-      setParameterInputs(inputs.parameterInputs);
-      setAssets(inputs.assets as any);
-      setIncomeBandCode(inputs.incomeBandCode || 3);
+      setMatchedPgSubscriber(sub);
 
-      const hasSalary = profile.bank?.salary_detected || profile.segment === 'S7';
-      const hasTrader = profile.segment === 'S8';
-      const hasBank = profile.bank?.has_bank_account ?? false;
-      const hasWallet = profile.wallet?.has_wallet ?? false;
+      if (sub) {
+        const seg = (sub.layer1_segment as SegmentCode) || 'S3';
+        setResolvedSegment(seg);
+        setSegmentQuestions({
+          isSalaried: seg === 'S7',
+          isTrader: seg === 'S8',
+          hasBankAccount: seg === 'S5' || seg === 'S7',
+          hasWalletApp: seg === 'S3' || seg === 'S7' || seg === 'S8' || Number(sub.wallet_level ?? 0) > 0,
+        });
+        setParameterInputs((prev) => ({
+          ...prev,
+          sim_tenure_months: Math.round(Number(sub.sim_age_months ?? sub.tenure_months ?? 12)),
+          topup_months_of_12: Math.round(Number(sub.topup_regularity ?? 0.5) * 12),
+          monthly_spend_kz: Number(sub.avg_monthly_topup_kz ?? sub.arpu_inr ?? 10000),
+          airtime_repayment_rate: Number(sub.airtime_loans_repaid_ratio ?? 1.0),
+        }));
 
-      setSegmentQuestions({
-        isSalaried: hasSalary,
-        isTrader: hasTrader,
-        hasBankAccount: hasBank,
-        hasWalletApp: hasWallet,
-      });
-
-      setSourceTicks([
-        {
-          source: 'Unitel Telecom CDR',
-          found: profile.telecom !== null,
-          tag: profile.telecom ? 'From Unitel' : 'No record',
-          count: profile.telecom ? profile.telecom.tenure_months : 0,
-        },
-        {
-          source: 'Unitel Money Wallet',
-          found: profile.wallet?.has_wallet ?? false,
-          tag: profile.wallet?.has_wallet ? 'From Unitel Money' : 'No record',
-          count: profile.wallet?.monthly_turnover_kz ? Math.round(profile.wallet.monthly_turnover_kz / 1000) : 0,
-        },
-        {
-          source: 'Interbank Gateway (BFA/BAI)',
-          found: profile.bank?.has_bank_account ?? false,
-          tag: profile.bank?.has_bank_account ? 'From Bank (demo)' : 'No record',
-          count: profile.bank?.has_bank_account ? 1 : 0,
-        },
-        {
-          source: 'National Motor Registry',
-          found: profile.assets?.has_vehicle ?? false,
-          tag: profile.assets?.has_vehicle ? 'From Registry (demo)' : 'No record',
-          count: profile.assets?.has_vehicle ? 1 : 0,
-        },
-        {
-          source: 'ENDE Electricity Grid',
-          found: profile.utility !== null,
-          tag: profile.utility ? 'From Utility (demo)' : 'No record',
-          count: profile.utility ? 12 : 0,
-        },
-        {
-          source: 'Civil ID & SIM Match',
-          found: profile.telecom !== null,
-          tag: profile.telecom ? 'Verified Match' : 'Unverified',
-          count: 1,
-        },
-      ]);
-
+        setSourceTicks([
+          {
+            source: 'ref_subscriber',
+            found: true,
+            tag: `${sub.home_city || 'Angola'} • ${sub.tenure_months ?? 0}m`,
+            count: Number(sub.tenure_months ?? 1),
+          },
+          {
+            source: 'subscriber_features',
+            found: sub.network_sessions_count !== null && sub.network_sessions_count !== undefined,
+            tag: sub.network_sessions_count ? `${sub.network_sessions_count} sessions` : 'Pending features',
+            count: Number(sub.network_sessions_count ?? 0),
+          },
+          {
+            source: 'Dual Segmentation',
+            found: Boolean(sub.layer1_segment),
+            tag: `${sub.layer1_segment || '—'} / ${sub.layer2_segment || '—'}`,
+            count: 2,
+          },
+          {
+            source: 'Anomaly Detector',
+            found: sub.anomaly_score !== null && sub.anomaly_score !== undefined,
+            tag: sub.anomaly_score !== undefined && sub.anomaly_score !== null ? `Score ${Number(sub.anomaly_score).toFixed(3)}` : 'Not scored',
+            count: sub.fraud_flag ? 1 : 0,
+          },
+          {
+            source: 'Forecast Model',
+            found: sub.early_warning_score !== null && sub.early_warning_score !== undefined,
+            tag: sub.early_warning_score !== undefined && sub.early_warning_score !== null ? `EW ${Number(sub.early_warning_score).toFixed(3)}` : 'Not scored',
+            count: 1,
+          },
+          {
+            source: 'PPO RL Policy',
+            found: Boolean(sub.rl_action_label),
+            tag: sub.rl_action_label || 'Pending RL',
+            count: sub.rl_credit_limit_kz ? 1 : 0,
+          },
+        ]);
+      } else {
+        setSourceTicks([
+          { source: 'ref_subscriber', found: false, tag: 'No Postgres match', count: 0 },
+          { source: 'subscriber_features', found: false, tag: 'Manual entry', count: 0 },
+          { source: 'Dual Segmentation', found: true, tag: resolvedSegment, count: 1 },
+          { source: 'Anomaly Detector', found: false, tag: 'Not scored', count: 0 },
+          { source: 'Forecast Model', found: false, tag: 'Not scored', count: 0 },
+          { source: 'PPO RL Policy', found: false, tag: 'Form fallback', count: 0 },
+        ]);
+      }
+    } finally {
+      clearInterval(stepTimer);
+      setCheckStepIdx(6);
       setIsCheckingSources(false);
       setMaxCompletedStep((prev) => Math.max(prev, 1));
-    }, 600);
+    }
   };
 
   // Determine active blocks for current segment (Filtered by Admin Segment Switches)
@@ -701,12 +699,11 @@ export const NewEvaluation: React.FC = () => {
             availableParams: liveScoringResult.blockScores.X.availableParamsCount,
           },
           A: { rawPoints: 6, earnedPoints: liveScoringResult.assetBonus, availableParams: 4 },
-          S: { rawPoints: 0, earnedPoints: liveScoringResult.socialBonus ?? 0, availableParams: 0 },
         },
         asset_bonus: liveScoringResult.assetBonus,
         total_points: liveScoringResult.totalPoints,
-        score: liveScoringResult.score,
-        band_label: liveScoringResult.scoreBand.label,
+        score: Number(matchedPgSubscriber?.anomaly_score ?? 0),
+        band_label: matchedPgSubscriber?.rl_action_label || 'ML_EVALUATED',
         confidence: liveScoringResult.dataConfidence,
         overlay_flags: liveScoringResult.overlayFlags.map((f) => ({
           ruleKey: f.ruleKey,
@@ -714,9 +711,9 @@ export const NewEvaluation: React.FC = () => {
           note: f.note,
         })),
         reasons: liveScoringResult.positiveReasons,
-        limit_kz: liveScoringResult.limitKz,
+        limit_kz: Number(matchedPgSubscriber?.rl_credit_limit_kz ?? liveScoringResult.limitKz),
         limit_cap_applied: liveScoringResult.limitCapApplied,
-        score_version: liveScoringResult.scoreVersion,
+        score_version: 'ml-pipeline-v2',
         computed_at: liveScoringResult.computedAt,
       },
     };
@@ -739,7 +736,7 @@ export const NewEvaluation: React.FC = () => {
       monthly_emi_kz: monthlyEmiVal,
       emi_share_pct: emiShareVal,
       status: 'submitted',
-      submitted_by: '00000000-0000-0000-0000-000000000001',
+      submitted_by: currentUser?.user_id || currentUser?.id || '00000000-0000-0000-0000-000000000001',
       submitted_at: new Date().toISOString(),
       evaluation: newEval,
       equipment: selectedEq,
@@ -771,7 +768,7 @@ export const NewEvaluation: React.FC = () => {
         category: customEqCategory,
         price_kz: cleanPrice,
       },
-      customer.fullName ? `${customer.fullName} (Applicant)` : 'Applicant'
+      customer.fullName ? `${customer.fullName} (Front Desk)` : 'Front Desk'
     );
 
     const freshCatalog = getStoredEquipment();
@@ -787,7 +784,7 @@ export const NewEvaluation: React.FC = () => {
   // Delete Custom Equipment Handler
   const handleDeleteCustomEquipment = (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-    const updatedCatalog = deleteCustomEquipment(id, customer.fullName || 'Applicant');
+    const updatedCatalog = deleteCustomEquipment(id, customer.fullName || 'Front Desk');
     setEquipmentList(updatedCatalog);
     if (selectedEquipmentId === id) {
       const fallback = updatedCatalog[0]?.id || DEFAULT_EQUIPMENT[0].id;
@@ -795,94 +792,14 @@ export const NewEvaluation: React.FC = () => {
     }
   };
 
-  // Social Profile Scan & Tag Handlers
-  const handleScanSocialProfile = async () => {
-    if (!socialConsentTicked) return;
-    setIsScanningSocial(true);
-    setSocialScanError('');
-
-    try {
-      const adapter = new DemoAdapter();
-      const demoData = await adapter.fetchProfile(socialPlatform.toLowerCase(), socialHandle);
-
-      let extracted: SocialTagItem[] = [];
-      try {
-        const aiRes = await callAiTask('social_tags', { posts: demoData.posts, handle: demoData.handle });
-        if (aiRes?.data?.tags && aiRes.data.tags.length > 0) {
-          extracted = aiRes.data.tags.map((t: any, idx: number) => ({
-            id: `tag-${idx + 1}`,
-            tag: t.type || t.tag,
-            evidence_post_ids: t.evidence || ['p-1'],
-            reason: t.reason,
-            confidence: t.confidence ?? 0.85,
-            bonus_points: t.bonus_points ?? ((t.type || t.tag) === 'two_wheeler' ? 1 : (t.type || t.tag) === 'four_wheeler' ? 2 : (t.type || t.tag) === 'property' ? 2 : (t.type || t.tag) === 'small_business' ? 1 : 0),
-            status: 'accepted',
-            label: 'Unverified - social, consented',
-          }));
-        }
-      } catch {
-        extracted = extractSocialTagsKeywordFallback(demoData);
-      }
-
-      if (extracted.length === 0) {
-        extracted = extractSocialTagsKeywordFallback(demoData);
-      }
-
-      setSocialTags(extracted);
-      setIsConsentWithdrawn(false);
-
-      const record: SocialConsentRecord = {
-        customer_id: customer.nationalId || customer.msisdn,
-        customer_name: customer.fullName,
-        platform: socialPlatform.toLowerCase() as 'instagram' | 'facebook',
-        handle: socialHandle,
-        consent_timestamp: new Date().toISOString(),
-        consent_withdrawn: false,
-        scanned_posts_count: demoData.posts.length,
-        extracted_tags: extracted,
-      };
-      localStorage.setItem(`social_consent_${customer.msisdn}`, JSON.stringify(record));
-    } catch (err: any) {
-      setSocialScanError(`Could not scan social profile: ${err.message}`);
-    } finally {
-      setIsScanningSocial(false);
-    }
-  };
-
-  const handleWithdrawConsent = () => {
-    setIsConsentWithdrawn(true);
-    setSocialTags([]);
-    setSocialConsentTicked(false);
-    localStorage.removeItem(`social_consent_${customer.msisdn}`);
-  };
-
-  const handleToggleTagStatus = (tagId: string, status: 'accepted' | 'rejected') => {
-    setSocialTags((prev) =>
-      prev.map((t) => (t.id === tagId ? { ...t, status } : t))
-    );
-  };
-
-  const isSocialEnabled = isSegmentEnabled('S');
-  const evaluationStepNum = isSocialEnabled ? 6 : 5;
-  const loanStepNum = isSocialEnabled ? 7 : 6;
-
-  const stepsList = useMemo(() => {
-    const list = [
-      { num: 1, label: 'Customer' },
-      { num: 2, label: 'Segment' },
-      { num: 3, label: 'Details' },
-      { num: 4, label: 'Assets & Income' },
-    ];
-    if (isSocialEnabled) {
-      list.push({ num: 5, label: 'Social Profile' });
-      list.push({ num: 6, label: 'Evaluation' });
-      list.push({ num: 7, label: 'Loan' });
-    } else {
-      list.push({ num: 5, label: 'Evaluation' });
-      list.push({ num: 6, label: 'Loan' });
-    }
-    return list;
-  }, [isSocialEnabled]);
+  const stepsList = [
+    { num: 1, label: 'Customer' },
+    { num: 2, label: 'Segment' },
+    { num: 3, label: 'Details' },
+    { num: 4, label: 'Assets & Income' },
+    { num: 5, label: 'Evaluation' },
+    { num: 6, label: 'Loan' },
+  ];
 
   const selectedEquipment = equipmentList.find((eq) => eq.id === selectedEquipmentId) || equipmentList[0] || DEFAULT_EQUIPMENT[0];
   const monthlyEmi = Math.round(selectedEquipment.price_kz / selectedTermMonths);
@@ -909,46 +826,52 @@ export const NewEvaluation: React.FC = () => {
 
   return (
     <div className="space-y-4 w-full min-w-0 max-w-full pb-10">
-      {/* 1. STICKY PROGRESS BAR (Shows 'You Are Here' & X of 6 Done) */}
-      <div className="sticky top-0 z-30 bg-cream/95 backdrop-blur-md pt-1 pb-3 border-b border-orange-200/50 shadow-xs">
-        <div className="flex items-center justify-between px-4 py-2 bg-card rounded-2xl border-2 border-orange shadow-sm">
-          <div className="flex items-center space-x-2 md:space-x-4 overflow-x-auto py-1">
+      {/* 1. COHESIVE PILL STEPPER (MATCHING SCREENSHOT) */}
+      <div className="sticky top-0 z-30 pt-1 pb-2.5">
+        <div className="flex items-center justify-between px-4 py-2.5 bg-[#FFF8F3]/95 backdrop-blur-md rounded-[20px] border border-[#FFD7B5] shadow-warm">
+          <div className="flex items-center gap-1.5 md:gap-2 overflow-x-auto no-scrollbar py-0.5">
             {stepsList.map((st, idx) => {
               const isCurrent = currentStep === st.num;
-              const isDone = currentStep > st.num || (st.num < currentStep);
+              const isDone = currentStep > st.num;
               const isClickable = st.num <= maxCompletedStep + 1;
 
               return (
-                <div key={st.num} className="flex items-center">
+                <div key={st.num} className="flex items-center shrink-0">
                   <button
                     onClick={() => isClickable && goToStep(st.num)}
                     disabled={!isClickable}
-                    className={`flex items-center gap-2 px-3 py-1.5 rounded-xl transition-all text-xs font-bold ${isCurrent
-                      ? 'bg-orange text-white shadow-md shadow-orange/30 ring-2 ring-orange/30 font-black'
-                      : isDone
-                        ? 'bg-green text-white hover:bg-green/90 font-bold'
-                        : 'bg-slate-100/90 hover:bg-slate-200/70 border border-slate-200 text-slate-700 hover:text-slate-900 font-bold'
-                      }`}
+                    className={`flex items-center gap-2 px-3.5 py-1.5 rounded-full transition-all text-xs font-bold ${
+                      isCurrent
+                        ? 'bg-orange-btn text-white shadow-md border border-[#9E2F04]'
+                        : isDone
+                        ? 'bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC] hover:opacity-95'
+                        : 'bg-[#FFF1E4] hover:bg-[#FFE7D1] border border-[#FFD7B5] text-[#111827]'
+                    } ${!isClickable ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
                   >
                     <span
-                      className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] ${isCurrent || isDone
-                        ? 'bg-white/30 text-white'
-                        : 'bg-slate-200 text-slate-800'
-                        }`}
+                      className={`w-5 h-5 rounded-full flex items-center justify-center font-bold text-[11px] ${
+                        isCurrent
+                          ? 'bg-white/25 text-white'
+                          : isDone
+                          ? 'bg-[#15803D] text-white'
+                          : 'bg-[#FFD9B8] text-[#B93A06]'
+                      }`}
                     >
-                      {isDone ? <Check className="w-3.5 h-3.5" /> : st.num}
+                      {isDone ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : st.num}
                     </span>
                     <span
-                      className={`hidden sm:inline font-heading ${isCurrent || isDone ? 'text-white' : 'text-slate-800'
-                        }`}
+                      className={`hidden sm:inline font-heading ${
+                        isCurrent ? 'text-white' : isDone ? 'text-[#15803D]' : 'text-[#111827]'
+                      }`}
                     >
                       {st.label}
                     </span>
                   </button>
                   {idx < stepsList.length - 1 && (
                     <div
-                      className={`w-4 md:w-8 h-0.5 mx-1 md:mx-2 transition-all ${currentStep > st.num ? 'bg-green' : 'bg-slate-300'
-                        }`}
+                      className={`w-4 md:w-7 h-[2px] mx-1 md:mx-1.5 rounded-full transition-all ${
+                        currentStep > st.num ? 'bg-[#EA580C]' : 'bg-[#FDBA74]'
+                      }`}
                     />
                   )}
                 </div>
@@ -956,44 +879,56 @@ export const NewEvaluation: React.FC = () => {
             })}
           </div>
 
-          <div className="flex items-center gap-3 pl-3">
-            <span className="text-xs font-bold font-mono text-orange-btn bg-peach/70 px-2.5 py-1 rounded-lg border border-orange-200">
-              {currentStep} of 6 done
+          <div className="flex items-center gap-2 pl-3 shrink-0">
+            {!showHowItWorks && (
+              <button
+                type="button"
+                onClick={() => setShowHowItWorks(true)}
+                className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-bold bg-[#FFF1E4] hover:bg-[#FFE7D1] text-[#B93A06] border border-[#FFD7B5] transition-colors cursor-pointer"
+                title="Show How it works guide"
+              >
+                <Sparkles className="w-3 h-3" />
+                <span>How it works</span>
+              </button>
+            )}
+            <span className="badge-warm font-mono text-xs px-3 py-1">
+              {currentStep} of 6
             </span>
           </div>
         </div>
 
         {/* Dismissible 'How it Works' Card with Process Arrows */}
         {showHowItWorks && (
-          <div className="mt-2.5 px-4 py-2 bg-gradient-to-r from-[#FFF7EC] via-[#FFF3E5] to-[#FFE8D1] rounded-xl border border-orange-border/80 shadow-2xs flex items-center justify-between text-xs animate-in fade-in">
-            <div className="flex items-center gap-2.5 flex-wrap text-slate-800">
-              <div className="flex items-center gap-1.5 font-bold text-orange-btn shrink-0">
-                <Sparkles className="w-4 h-4 text-orange" />
+          <div className="mt-3 px-5 py-3 bg-[#FFF8F3]/95 rounded-[20px] border border-[#FFD7B5] shadow-warm flex items-center justify-between text-xs animate-page-enter">
+            <div className="flex items-center gap-3 flex-wrap text-[#111827]">
+              <OnboardingSpot className="w-24 h-16 hidden md:block" />
+              <div className="flex items-center gap-1.5 font-bold text-[#B93A06] shrink-0">
+                <Sparkles className="w-4 h-4 text-[#EA580C]" />
                 <span>How it works:</span>
               </div>
 
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="font-bold text-slate-800 bg-white/90 px-2.5 py-1 rounded-lg border border-orange-border/60 shadow-2xs">
-                  Enter customer
+                <span className="font-bold text-[#111827] bg-white px-3.5 py-1.5 rounded-full border border-[#FFD7B5] shadow-2xs">
+                  Enter subscriber
                 </span>
 
                 <ArrowRight className="w-3.5 h-3.5 text-orange shrink-0 stroke-[2.5]" />
 
-                <span className="font-bold text-slate-800 bg-white/90 px-2.5 py-1 rounded-lg border border-orange-border/60 shadow-2xs">
-                  Fetch 6 data sources
+                <span className="font-bold text-[#111827] bg-[#FFFFFF] px-3 py-1.5 rounded-xl border border-[#FFD7B5]">
+                  Query PostgreSQL &amp; ML
                 </span>
 
                 <ArrowRight className="w-3.5 h-3.5 text-orange shrink-0 stroke-[2.5]" />
 
-                <span className="font-bold text-slate-800 bg-white/90 px-2.5 py-1 rounded-lg border border-orange-border/60 shadow-2xs">
-                  Get score & loan
+                <span className="font-bold text-[#111827] bg-[#FFFFFF] px-3 py-1.5 rounded-xl border border-[#FFD7B5]">
+                  Review tier &amp; loan
                 </span>
               </div>
             </div>
 
             <button
               onClick={() => setShowHowItWorks(false)}
-              className="text-slate-400 hover:text-slate-700 p-1 rounded-md hover:bg-white/60 transition-colors ml-2 shrink-0 cursor-pointer"
+              className="text-[#4B5563] hover:text-slate-700 p-1 rounded-md hover:bg-white/60 transition-colors ml-2 shrink-0 cursor-pointer"
               title="Dismiss banner"
               aria-label="Dismiss banner"
             >
@@ -1003,31 +938,31 @@ export const NewEvaluation: React.FC = () => {
         )}
       </div>
 
-      {/* STEP 1: CUSTOMER DETAILS */}
+      {/* STEP 1: CUSTOMER DETAILS (Grouped Field Sections & Dividers) */}
       {currentStep === 1 && (
-        <div className="bg-card rounded-2xl p-6 border-2 border-orange shadow-xs space-y-5 animate-in fade-in duration-200">
-          {/* Active Draft Continuation Banner (Change Request v3) */}
+        <div className="card-warm bg-[#FFFFFF] p-5 sm:p-6 space-y-5 animate-page-enter">
+          {/* Active Draft Continuation Banner */}
           {activeDraft && (
-            <div className="p-3.5 bg-orange-50 border border-orange-200 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-              <div className="flex items-center gap-2 text-ink font-medium">
-                <FileText className="w-4 h-4 text-orange-600 shrink-0" />
+            <div className="p-3 bg-orange-soft border border-orange-border rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+              <div className="flex items-center gap-2 text-[#111827] font-semibold">
+                <FileText className="w-4 h-4 text-orange-btn shrink-0" />
                 <span>
-                  Continue <strong>{activeDraft.customer?.fullName || 'saved'}</strong>'s draft?
-                  <span className="text-slate-500 ml-1">Resumes at Step {activeDraft.step}.</span>
+                  Continue <strong>{activeDraft.customer?.fullName || 'saved'}</strong>&apos;s draft?{' '}
+                  <span className="text-[#374151]">Resumes at Step {activeDraft.step}.</span>
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => applyDraft(activeDraft)}
-                  className="px-3.5 py-1 bg-orange-600 hover:bg-orange-700 text-white font-bold rounded-lg text-xs shadow-xs"
+                  className="btn-orange text-xs px-3.5 py-1.5"
                 >
                   Continue
                 </button>
                 <button
                   type="button"
                   onClick={handleDiscardDraft}
-                  className="px-3 py-1 bg-white border border-slate-200 text-slate-600 hover:bg-slate-100 font-semibold rounded-lg text-xs"
+                  className="btn-outline text-xs px-3 py-1.5"
                 >
                   Start new
                 </button>
@@ -1035,185 +970,211 @@ export const NewEvaluation: React.FC = () => {
             </div>
           )}
 
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-100 pb-4">
-            <div>
-              <h2 className="text-xl font-black font-heading text-ink">Customer Details</h2>
-              <p className="text-xs text-slate-500">Enter mobile number to check stored records.</p>
+          {/* Header with Custom Emblem & Quick Picks */}
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-[#FFE7D1]">
+            <div className="flex items-center gap-3">
+              <StageIconCohorts />
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold font-heading text-[#111827]">
+                  Subscriber Intake &amp; Identity
+                </h2>
+                <p className="text-xs text-[#374151]">
+                  Enter applicant identity or load an existing subscriber directly from PostgreSQL.
+                </p>
+              </div>
             </div>
 
-            {/* Quick Demo Presets */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider mr-1">Demo Presets:</span>
-              <button
-                onClick={() => handleLoadPreset('244923000202')}
-                className="px-2.5 py-1 rounded-lg text-xs font-bold bg-orange text-white shadow-xs hover:bg-orange-btn transition-all"
-              >
-                Thomas (S3 • 712)
-              </button>
-              <button
-                onClick={() => handleLoadPreset('244923000101')}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-peach/80 hover:bg-peach text-orange-800 border border-orange-200 transition-all"
-              >
-                Matthew (S3)
-              </button>
-              <button
-                onClick={() => handleLoadPreset('244923000102')}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-200 transition-all"
-              >
-                Tomas (S1)
-              </button>
-              <button
-                onClick={() => handleLoadPreset('244923000103')}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 transition-all"
-              >
-                Carlos (S5)
-              </button>
-              <button
-                onClick={() => handleLoadPreset('244923000104')}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 transition-all"
-              >
-                Pedro (S7)
-              </button>
-              <button
-                onClick={() => handleLoadPreset('244923000105')}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-purple-50 hover:bg-purple-100 text-purple-800 border border-purple-200 transition-all"
-              >
-                Isabel (S8)
-              </button>
-              <button
-                onClick={() => handleLoadPreset('244923000106')}
-                className="px-2.5 py-1 rounded-lg text-xs font-medium bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 transition-all"
-              >
-                Joaquim (Risk)
-              </button>
-            </div>
+            {pgSubscribers.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold text-[#374151] uppercase tracking-wider mr-1">
+                  Quick Fill:
+                </span>
+                {pgSubscribers.slice(0, 4).map((sub) => (
+                  <button
+                    key={sub.imsi_hash}
+                    type="button"
+                    onClick={() => handleLoadPgSubscriber(sub)}
+                    className="px-2.5 py-1 rounded-xl text-xs font-mono font-semibold bg-[#FFF8F3] hover:bg-orange-soft text-[#111827] border border-[#FFD7B5] hover:border-orange transition-all cursor-pointer"
+                  >
+                    {(sub.msisdn_hash || sub.imsi_hash).slice(0, 10)} ({sub.layer1_segment || '—'})
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
 
-          {/* Form Fields Grid */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">Full Name</label>
-              <input
-                type="text"
-                value={customer.fullName}
-                onChange={(e) => setCustomer({ ...customer, fullName: e.target.value })}
-                onBlur={() => saveDraftSnapshot()}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-orange-500 focus:bg-white"
-                placeholder="e.g. Matthew Silva"
-              />
+          {/* Grouped Form Sections with Subtle Dividers */}
+          <div className="divide-y divide-[#FFE7D1] space-y-5">
+            {/* Group A: Primary Identity */}
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 section-strip">
+                <span>1. Subscriber Identity &amp; SIM</span>
+                <span className="text-[11px] font-semibold normal-case tracking-normal text-[#4B5563]">
+                  Fields marked <span className="text-[#EA580C] font-bold">*</span> are required
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">
+                    Full Name <span className="text-orange-btn">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customer.fullName}
+                    onChange={(e) => setCustomer({ ...customer, fullName: e.target.value })}
+                    onBlur={() => saveDraftSnapshot()}
+                    className="input-base h-10 text-sm"
+                    placeholder="Enter applicant full name"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">
+                    MSISDN or IMSI Hash <span className="text-orange-btn">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customer.msisdn}
+                    onChange={(e) => setCustomer({ ...customer, msisdn: e.target.value })}
+                    onBlur={() => saveDraftSnapshot()}
+                    className="input-base h-10 text-sm font-mono font-semibold"
+                    placeholder="Enter MSISDN or subscriber hash"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">
+                    National ID (BI) <span className="text-orange-btn">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customer.nationalId}
+                    onChange={(e) => setCustomer({ ...customer, nationalId: e.target.value })}
+                    onBlur={() => saveDraftSnapshot()}
+                    className="input-base h-10 text-sm font-mono"
+                    placeholder="004819284MS31"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">
+                    Date of Birth <span className="text-orange-btn">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    value={customer.dateOfBirth}
+                    onChange={(e) => setCustomer({ ...customer, dateOfBirth: e.target.value })}
+                    onBlur={() => saveDraftSnapshot()}
+                    className="input-base h-10 text-sm"
+                  />
+                  <span className={`text-[11px] font-bold mt-1 inline-block ${isUnderAge ? 'text-red' : 'text-green'}`}>
+                    {applicantAge} years old ({isUnderAge ? 'Under 18 Gate Stop' : 'Age 18+ Verified'})
+                  </span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">
+                    SIM Activation Date <span className="text-orange-btn">*</span>
+                  </label>
+                  <input
+                    type="date"
+                    max={new Date().toISOString().split('T')[0]}
+                    value={customer.simActivationDate}
+                    onChange={(e) => setCustomer({ ...customer, simActivationDate: e.target.value })}
+                    onBlur={() => saveDraftSnapshot()}
+                    className="input-base h-10 text-sm"
+                  />
+                  <span className="text-[11px] font-mono font-bold text-orange-btn mt-1 inline-block">
+                    SIM age: {simTenureMonths} months
+                  </span>
+                </div>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">Mobile Number (Unique ID)</label>
-              <input
-                type="text"
-                value={customer.msisdn}
-                onChange={(e) => setCustomer({ ...customer, msisdn: e.target.value })}
-                onBlur={() => saveDraftSnapshot()}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-semibold focus:ring-2 focus:ring-orange-500 focus:bg-white"
-                placeholder="+244 923 000 101"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">National ID (BI)</label>
-              <input
-                type="text"
-                value={customer.nationalId}
-                onChange={(e) => setCustomer({ ...customer, nationalId: e.target.value })}
-                onBlur={() => saveDraftSnapshot()}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono focus:ring-2 focus:ring-orange-500 focus:bg-white"
-                placeholder="004819284MS31"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">Date of Birth</label>
-              <input
-                type="date"
-                value={customer.dateOfBirth}
-                onChange={(e) => setCustomer({ ...customer, dateOfBirth: e.target.value })}
-                onBlur={() => saveDraftSnapshot()}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-500 focus:bg-white"
-              />
-              <span className={`text-[11px] font-bold mt-1 inline-block ${isUnderAge ? 'text-red-600' : 'text-green-600'}`}>
-                {applicantAge} years old ({isUnderAge ? 'Under 18 Gate Stop' : 'Age 18+ Passed'})
+            {/* Group B: Contact & Employment Profile */}
+            <div className="pt-4 space-y-3">
+              <span className="section-strip block">
+                2. Contact &amp; Household Profile
               </span>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">
+                    Notification Email <span className="text-orange-btn">*</span>
+                  </label>
+                  <input
+                    type="email"
+                    value={customer.email}
+                    onChange={(e) => setCustomer({ ...customer, email: e.target.value })}
+                    onBlur={() => saveDraftSnapshot()}
+                    className="input-base h-10 text-sm font-mono"
+                    placeholder="subscriber@unitel.ao"
+                  />
+                  <span className="text-[10px] text-[#374151] mt-1 block">Live decision notice via Brevo</span>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">Marital Status</label>
+                  <select
+                    value={customer.maritalStatus}
+                    onChange={(e) => setCustomer({ ...customer, maritalStatus: e.target.value })}
+                    className="input-base h-10 text-sm"
+                  >
+                    <option value="single">Single</option>
+                    <option value="married">Married</option>
+                    <option value="divorced">Divorced</option>
+                    <option value="widowed">Widowed</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">Occupation / Activity</label>
+                  <input
+                    type="text"
+                    value={customer.occupation}
+                    onChange={(e) => setCustomer({ ...customer, occupation: e.target.value })}
+                    className="input-base h-10 text-sm"
+                    placeholder="e.g. runs a small shop"
+                  />
+                </div>
+              </div>
             </div>
 
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">SIM Activation Date</label>
-              <input
-                type="date"
-                max={new Date().toISOString().split('T')[0]}
-                value={customer.simActivationDate}
-                onChange={(e) => setCustomer({ ...customer, simActivationDate: e.target.value })}
-                onBlur={() => saveDraftSnapshot()}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:ring-2 focus:ring-orange-500 focus:bg-white"
-              />
-              <span className="text-[11px] font-mono font-bold text-orange-600 mt-1 inline-block">
-                SIM age: {simTenureMonths} months
+            {/* Group C: Residence & Network Presence */}
+            <div className="pt-4 space-y-3">
+              <span className="section-strip block">
+                3. Registered Residence &amp; Cell Telemetry
               </span>
-            </div>
 
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">Notification Email</label>
-              <input
-                type="email"
-                value={customer.email}
-                onChange={(e) => setCustomer({ ...customer, email: e.target.value })}
-                onBlur={() => saveDraftSnapshot()}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono text-orange-900 focus:ring-2 focus:ring-orange-500 focus:bg-white"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">Live decision delivery via Brevo</span>
-            </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">
+                    City (National ID Residence) <span className="text-orange-btn">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={customer.city}
+                    onChange={(e) => setCustomer({ ...customer, city: e.target.value })}
+                    className="input-base h-10 text-sm"
+                    placeholder="e.g. Luanda"
+                  />
+                </div>
 
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">Marital Status</label>
-              <select
-                value={customer.maritalStatus}
-                onChange={(e) => setCustomer({ ...customer, maritalStatus: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-orange-500 focus:bg-white"
-              >
-                <option value="single">Single</option>
-                <option value="married">Married</option>
-                <option value="divorced">Divorced</option>
-                <option value="widowed">Widowed</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">Occupation / Activity</label>
-              <input
-                type="text"
-                value={customer.occupation}
-                onChange={(e) => setCustomer({ ...customer, occupation: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-orange-500 focus:bg-white"
-                placeholder="e.g. runs a small shop"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">City (National ID / BI Residence)</label>
-              <input
-                type="text"
-                value={customer.city}
-                onChange={(e) => setCustomer({ ...customer, city: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-orange-500 focus:bg-white"
-                placeholder="e.g. Luanda"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-bold text-ink mb-1">Dominant SIM Region (Last 6 Months)</label>
-              <input
-                type="text"
-                value={customer.dominantRegion6m}
-                onChange={(e) => setCustomer({ ...customer, dominantRegion6m: e.target.value })}
-                className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium focus:ring-2 focus:ring-orange-500 focus:bg-white"
-                placeholder="e.g. Luanda or Huambo"
-              />
-              <span className="text-[10px] text-slate-400 mt-1 block">From Unitel cell-tower analysis</span>
+                <div>
+                  <label className="block text-xs font-bold text-[#111827] mb-1">Dominant SIM Region (Last 6 Months)</label>
+                  <input
+                    type="text"
+                    value={customer.dominantRegion6m}
+                    onChange={(e) => setCustomer({ ...customer, dominantRegion6m: e.target.value })}
+                    className="input-base h-10 text-sm"
+                    placeholder="e.g. Luanda or Huambo"
+                  />
+                  <span className="text-[10px] text-[#374151] mt-1 block">Detected via Unitel tower handover telemetry</span>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1247,56 +1208,51 @@ export const NewEvaluation: React.FC = () => {
             </div>
           )}
 
-          {/* Check Data Sources Section */}
-          <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          {/* Check Data Sources Section (Vertical Progress Sequence) */}
+          <div className="space-y-4 pt-2">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5]">
               <div>
-                <span className="text-xs font-black text-ink uppercase tracking-wider">6 Data Sources</span>
-                <p className="text-[11px] text-slate-500">Real-time check from operator and partner registries.</p>
+                <span className="text-xs font-bold text-[#111827] uppercase tracking-wider">6 Data Sources &amp; ML Lookup</span>
+                <p className="text-xs text-[#374151]">Real-time check against PostgreSQL subscriber and model tables.</p>
               </div>
 
               <button
+                type="button"
                 onClick={() => runDataSourceCheck(customer.msisdn)}
                 disabled={isCheckingSources}
-                className="px-4 py-2 bg-orange-600 hover:bg-orange-700 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-2 transition-all"
+                className="btn-orange text-xs px-4 py-2 shrink-0 disabled:opacity-60"
               >
                 <Database className={`w-3.5 h-3.5 ${isCheckingSources ? 'animate-spin' : ''}`} />
-                {isCheckingSources ? 'Pulling Data...' : 'Check data sources'}
+                {isCheckingSources ? 'Fetching Data...' : 'Check data sources'}
               </button>
             </div>
 
-            {/* Visual Source Ticker Badges */}
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-2 pt-1">
-              {sourceTicks.map((st, i) => (
-                <div
-                  key={i}
-                  className={`p-2 rounded-lg border text-center transition-all ${st.found
-                    ? 'bg-white border-green-200 text-green-800'
-                    : 'bg-white/60 border-slate-200 text-slate-400'
-                    }`}
-                >
-                  <div className="flex items-center justify-center gap-1 mb-0.5">
-                    {st.found ? (
-                      <CheckCircle2 className="w-3.5 h-3.5 text-green-600" />
-                    ) : (
-                      <XCircle className="w-3.5 h-3.5 text-slate-300" />
-                    )}
-                    <span className="text-[11px] font-bold truncate">{st.source.split(' ')[0]}</span>
-                  </div>
-                  <span className="text-[10px] font-mono block text-slate-500">
-                    {st.found ? st.tag : 'No record'}
-                  </span>
-                </div>
-              ))}
-            </div>
+            <FetchProgressSequence
+              title={isCheckingSources ? 'Fetching subscriber details...' : 'Subscriber Data Sources Ready'}
+              subtitle={`Retrieving registry, telecom features, dual segments & ML outputs for ${customer.fullName || customer.msisdn || 'subscriber'}`}
+              progressPct={isCheckingSources ? Math.min(92, Math.round(((checkStepIdx + 1) / sourceTicks.length) * 100)) : 100}
+              isRunning={isCheckingSources}
+              steps={sourceTicks.map((st, i): FetchStepItem => {
+                if (isCheckingSources) {
+                  if (i < checkStepIdx) return { label: st.source, status: 'done', detail: st.tag };
+                  if (i === checkStepIdx) return { label: st.source, status: 'loading' };
+                  return { label: st.source, status: 'pending' };
+                }
+                return {
+                  label: st.source,
+                  status: st.found ? 'done' : 'missing',
+                  detail: st.found ? st.tag : 'No record',
+                };
+              })}
+            />
           </div>
 
           {/* Bottom Actions */}
-          <div className="flex justify-end pt-2">
+          <div className="flex justify-end pt-1">
             <button
               onClick={() => goToStep(2)}
               disabled={isUnderAge || isIdMismatch}
-              className="px-6 py-2.5 bg-orange-600 hover:bg-orange-700 disabled:bg-slate-300 text-white font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2"
+              className="btn-orange px-6 py-2.5 text-sm disabled:opacity-50"
             >
               <span>Continue to Segment</span>
               <ArrowRight className="w-4 h-4" />
@@ -1305,12 +1261,15 @@ export const NewEvaluation: React.FC = () => {
         </div>
       )}
 
-      {/* STEP 2: SEGMENT (4 Big Yes/No Tiles + Result Card) */}
+      {/* STEP 2: SEGMENT (4 Activity Tiles + Resolved Segment Card) */}
       {currentStep === 2 && (
-        <div className="bg-card rounded-2xl p-6 border-2 border-orange shadow-xs space-y-5 animate-in fade-in duration-200">
-          <div className="border-b border-slate-100 pb-3">
-            <h2 className="text-xl font-black font-heading text-ink">Customer Segment</h2>
-            <p className="text-xs text-slate-500">Confirm the customer's financial activity.</p>
+        <div className="card-warm bg-[#FFFFFF] p-5 sm:p-6 space-y-4 animate-page-enter">
+          <div className="flex items-center gap-3 border-b border-[#FFE7D1] pb-3">
+            <StageIconUsage />
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold font-heading text-[#111827]">Customer Segment</h2>
+              <p className="text-xs text-[#374151]">Confirm financial activity gates to assign the subscriber cohort.</p>
+            </div>
           </div>
 
           {/* 4 Big Yes/No Tiles (One Screen Layout) */}
@@ -1327,7 +1286,9 @@ export const NewEvaluation: React.FC = () => {
                   <Briefcase className="w-5 h-5 text-blue-600 shrink-0" />
                   <span className="text-xs font-bold text-ink">1. Salary Paid In</span>
                 </div>
-                <span className="text-[10px] font-bold text-blue-700 bg-blue-100 px-2 py-0.5 rounded">S7 Salaried</span>
+                <span className="text-[11px] font-extrabold text-blue-800 bg-blue-100 border border-blue-300 px-2.5 py-1 rounded-lg shadow-2xs shrink-0">
+                  S7 Salaried
+                </span>
               </div>
               <p className="text-xs text-slate-600 mb-3">Is a regular salary paid in via bank or wallet?</p>
               <div className="grid grid-cols-2 gap-2">
@@ -1362,7 +1323,9 @@ export const NewEvaluation: React.FC = () => {
                   <Store className="w-5 h-5 text-purple-600 shrink-0" />
                   <span className="text-xs font-bold text-ink">2. Trader Payments</span>
                 </div>
-                <span className="text-[10px] font-bold text-purple-700 bg-purple-100 px-2 py-0.5 rounded">S8 Trader</span>
+                <span className="text-[11px] font-extrabold text-purple-800 bg-purple-100 border border-purple-300 px-2.5 py-1 rounded-lg shadow-2xs shrink-0">
+                  S8 Trader
+                </span>
               </div>
               <p className="text-xs text-slate-600 mb-3">Do you take customer payments (shop, moto-taxi, trade)?</p>
               <div className="grid grid-cols-2 gap-2">
@@ -1397,7 +1360,9 @@ export const NewEvaluation: React.FC = () => {
                   <Landmark className="w-5 h-5 text-teal-600 shrink-0" />
                   <span className="text-xs font-bold text-ink">3. Bank Account</span>
                 </div>
-                <span className="text-[10px] font-bold text-teal-700 bg-teal-100 px-2 py-0.5 rounded">S5 Banked</span>
+                <span className="text-[11px] font-extrabold text-teal-800 bg-teal-100 border border-teal-300 px-2.5 py-1 rounded-lg shadow-2xs shrink-0">
+                  S5 Banked
+                </span>
               </div>
               <p className="text-xs text-slate-600 mb-3">Do you have an active bank account with card & ATM?</p>
               <div className="grid grid-cols-2 gap-2">
@@ -1435,7 +1400,9 @@ export const NewEvaluation: React.FC = () => {
                   <Smartphone className="w-5 h-5 text-amber-600 shrink-0" />
                   <span className="text-xs font-bold text-ink">4. Smartphone Wallet</span>
                 </div>
-                <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded">S3 Wallet</span>
+                <span className="text-[11px] font-extrabold text-amber-800 bg-amber-100 border border-amber-300 px-2.5 py-1 rounded-lg shadow-2xs shrink-0">
+                  S3 Wallet
+                </span>
               </div>
               <p className="text-xs text-slate-600 mb-3">Do you use a mobile wallet app on a smartphone?</p>
               <div className="grid grid-cols-2 gap-2">
@@ -1460,9 +1427,9 @@ export const NewEvaluation: React.FC = () => {
           </div>
 
           {/* Resolved Segment Highlight Card */}
-          <div className="p-4 bg-gradient-to-r from-peach/80 via-orange-50 to-white rounded-2xl border-2 border-orange-300 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-xl bg-orange-600 text-white flex items-center justify-center font-bold text-lg shadow-sm">
+          <div className="p-4 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5">
+              <div className="w-12 h-12 rounded-2xl bg-orange text-white flex items-center justify-center font-bold text-lg shadow-xs">
                 {resolvedSegment}
               </div>
               <div>
@@ -1486,7 +1453,7 @@ export const NewEvaluation: React.FC = () => {
                   {resolvedSegment === 'S8' && 'Scored on business turnover, QR receipts and telecom.'}
                 </p>
                 <div className="flex items-center gap-1.5 mt-2">
-                  <span className="text-[10px] font-bold text-slate-400 uppercase">Active blocks:</span>
+                  <span className="text-[10px] font-bold text-[#4B5563] uppercase">Active blocks:</span>
                   {segmentActiveBlocks.map((b) => (
                     <span key={b} className="text-[10px] font-mono font-bold bg-white px-2 py-0.5 rounded border border-slate-200">
                       Block {b}
@@ -1503,7 +1470,7 @@ export const NewEvaluation: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setWalletAvailable(true)}
-                  className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${walletAvailable ? 'bg-orange-600 text-white shadow-xs' : 'text-slate-500'
+                  className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${walletAvailable ? 'bg-orange-600 text-white shadow-xs' : 'text-[#374151]'
                     }`}
                 >
                   Yes
@@ -1511,13 +1478,13 @@ export const NewEvaluation: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setWalletAvailable(false)}
-                  className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${!walletAvailable ? 'bg-slate-700 text-white shadow-xs' : 'text-slate-500'
+                  className={`px-3 py-1 rounded-md text-xs font-bold transition-all ${!walletAvailable ? 'bg-slate-700 text-white shadow-xs' : 'text-[#374151]'
                     }`}
                 >
                   No
                 </button>
               </div>
-              <span className="text-[10px] text-slate-400 block mt-1">
+              <span className="text-[10px] text-[#4B5563] block mt-1">
                 {walletAvailable ? 'Wallet block active' : 'Points move to Telecom'}
               </span>
             </div>
@@ -1543,15 +1510,18 @@ export const NewEvaluation: React.FC = () => {
         </div>
       )}
 
-      {/* STEP 3: DETAILS (Parameters by Active Block with Source Chips & Live Points) */}
+      {/* STEP 3: DETAILS (Parameters by Active Block) */}
       {currentStep === 3 && (
-        <div className="bg-card rounded-2xl p-6 border-2 border-orange shadow-xs space-y-5 animate-in fade-in duration-200">
-          <div className="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xl font-black font-heading text-ink">Behavior Parameters</h2>
-              <p className="text-xs text-slate-500">Complete each block to continue. Missing or unavailable data scores Nil.</p>
+        <div className="card-warm bg-[#FFFFFF] p-5 sm:p-6 space-y-4 animate-page-enter">
+          <div className="border-b border-[#FFE7D1] pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <StageIconFeatures />
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold font-heading text-[#111827]">Behavior Parameters</h2>
+                <p className="text-xs text-[#374151]">Complete each active telemetry block. Unrecorded sources carry zero penalty.</p>
+              </div>
             </div>
-            <span className="text-xs font-mono font-semibold text-slate-500">
+            <span className="text-xs font-mono font-semibold text-[#374151]">
               {isBlockComplete(activeBlock) ? (
                 <span className="text-green-600 font-bold flex items-center gap-1">
                   <CheckCircle2 className="w-3.5 h-3.5 inline" /> Block complete
@@ -1592,14 +1562,14 @@ export const NewEvaluation: React.FC = () => {
                       ? 'bg-orange-600 text-white shadow-xs'
                       : isUnlocked
                       ? 'bg-slate-100 text-slate-700 hover:bg-slate-200'
-                      : 'bg-slate-50 text-slate-400 cursor-not-allowed opacity-60'
+                      : 'bg-slate-50 text-[#4B5563] cursor-not-allowed opacity-60'
                   }`}
                   title={!isUnlocked ? 'Complete previous blocks first' : label}
                 >
                   {isComplete ? (
                     <CheckCircle2 className={`w-3.5 h-3.5 ${isActive ? 'text-white' : 'text-green-600'}`} />
                   ) : !isUnlocked ? (
-                    <Lock className="w-3 h-3 text-slate-400" />
+                    <Lock className="w-3 h-3 text-[#4B5563]" />
                   ) : null}
                   <span>{label}</span>
                 </button>
@@ -1612,7 +1582,7 @@ export const NewEvaluation: React.FC = () => {
             {/* P: Personal Block */}
             {activeBlock === 'P' && (
               <>
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">ID and SIM Registry Match</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1623,7 +1593,7 @@ export const NewEvaluation: React.FC = () => {
                     value={parameterInputs.id_sim_match ?? 'yes'}
                     onChange={(e) => setParameterInputs({ ...parameterInputs, id_sim_match: e.target.value })}
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value="yes">Yes (Matched & Verified) (+10 pts)</option>
                     <option value="no">No (Mismatch - Hard Stop) (0 pts)</option>
@@ -1633,11 +1603,11 @@ export const NewEvaluation: React.FC = () => {
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-orange-100 text-orange-800 font-semibold">
                       From Unitel
                     </span>
-                    <span className="text-[10px] text-slate-400">Civil ID database</span>
+                    <span className="text-[10px] text-[#4B5563]">Civil ID database</span>
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Employment Status</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1648,7 +1618,7 @@ export const NewEvaluation: React.FC = () => {
                     value={parameterInputs.employment_status ?? 'other'}
                     onChange={(e) => setParameterInputs({ ...parameterInputs, employment_status: e.target.value })}
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value="formal_job">Formal job (Corporate/Gov) (+10 pts)</option>
                     <option value="self_employed">Self-employed / Shop owner (+7 pts)</option>
@@ -1663,7 +1633,7 @@ export const NewEvaluation: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Time in Current Activity (Months)</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1676,7 +1646,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, time_in_activity_months: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={36}>Over 24 months (+5 pts)</option>
                     <option value={18}>6 to 24 months (+3 pts)</option>
@@ -1696,7 +1666,7 @@ export const NewEvaluation: React.FC = () => {
             {activeBlock === 'T' && (
               <>
                 {/* Card a: SIM tenure (READ-ONLY, auto-calculated from activation date) */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">SIM tenure</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1714,7 +1684,7 @@ export const NewEvaluation: React.FC = () => {
                 </div>
 
                 {/* Card b: Top-up months of last 12 */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Top-up months of last 12</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1727,7 +1697,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, topup_months_of_12: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={11}>10–12 months (+10 pts)</option>
                     <option value={8}>7–9 months (+6 pts)</option>
@@ -1743,7 +1713,7 @@ export const NewEvaluation: React.FC = () => {
                 </div>
 
                 {/* Card c: How often do you recharge? */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">How often do you recharge?</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1756,7 +1726,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, recharges_per_month: e.target.value === 'not_available' ? 'not_available' : parseFloat(e.target.value) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={9}>Over 8 (+10 pts)</option>
                     <option value={6}>5–8 (+8 pts)</option>
@@ -1772,7 +1742,7 @@ export const NewEvaluation: React.FC = () => {
                 </div>
 
                 {/* Card d: Typical recharge amount (Kz) */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Typical recharge amount (Kz)</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1785,7 +1755,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, recharge_value_per_month_kz: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={9000}>Over 6,000 (+10 pts)</option>
                     <option value={4500}>3,000–6,000 (+8 pts)</option>
@@ -1801,7 +1771,7 @@ export const NewEvaluation: React.FC = () => {
                 </div>
 
                 {/* Card e: Recharge stability */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Recharge stability</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1812,7 +1782,7 @@ export const NewEvaluation: React.FC = () => {
                     value={parameterInputs.spend_stability ?? 'stable'}
                     onChange={(e) => setParameterInputs({ ...parameterInputs, spend_stability: e.target.value })}
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value="stable">Stable (+10 pts)</option>
                     <option value="some_swings">Some swings (+5 pts)</option>
@@ -1827,7 +1797,7 @@ export const NewEvaluation: React.FC = () => {
                 </div>
 
                 {/* Card f: Airtime loan repayment */}
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Airtime loan repayment</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1838,7 +1808,7 @@ export const NewEvaluation: React.FC = () => {
                     value={parameterInputs.airtime_loan_repayment ?? '100%_repaid'}
                     onChange={(e) => setParameterInputs({ ...parameterInputs, airtime_loan_repayment: e.target.value })}
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value="none_borrowed">None borrowed</option>
                     <option value="100%_repaid">100% (+10 pts)</option>
@@ -1859,7 +1829,7 @@ export const NewEvaluation: React.FC = () => {
             {/* W: Wallet Block */}
             {activeBlock === 'W' && (
               <>
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Wallet Months Active</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1872,7 +1842,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, wallet_months_active: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={14}>Over 12 months (+10 pts)</option>
                     <option value={8}>6–12 months (+6 pts)</option>
@@ -1887,7 +1857,7 @@ export const NewEvaluation: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Inflow Months of 12</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1900,7 +1870,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, wallet_inflow_months_of_12: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={10}>10–12 months (+10 pts)</option>
                     <option value={8}>7–9 months (+6 pts)</option>
@@ -1915,7 +1885,7 @@ export const NewEvaluation: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Average Monthly Inflow</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1928,7 +1898,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, avg_monthly_inflow_kz: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={250000}>Over 200,000 Kz (+10 pts)</option>
                     <option value={120000}>80,000–200,000 Kz (+8 pts)</option>
@@ -1943,7 +1913,7 @@ export const NewEvaluation: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Utility & Bill Payments</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1956,7 +1926,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, bill_payments_via_wallet: e.target.value })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value="regular">Regular (+10 pts)</option>
                     <option value="sometimes">Sometimes (+5 pts)</option>
@@ -1975,7 +1945,7 @@ export const NewEvaluation: React.FC = () => {
             {/* B: Bank Block */}
             {activeBlock === 'B' && (
               <>
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Bank Account Age</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -1988,7 +1958,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, account_age_months: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={48}>Over 24 months (+10 pts)</option>
                     <option value={18}>6–24 months (+5 pts)</option>
@@ -2002,7 +1972,7 @@ export const NewEvaluation: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Credits Months of Last 12</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -2015,7 +1985,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, credits_months_of_12: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={10}>9–12 months (+10 pts)</option>
                     <option value={6}>4–8 months (+5 pts)</option>
@@ -2029,7 +1999,7 @@ export const NewEvaluation: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Returned Payments (12m)</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -2042,7 +2012,7 @@ export const NewEvaluation: React.FC = () => {
                       setParameterInputs({ ...parameterInputs, returned_payments_12m: e.target.value === 'not_available' ? 'not_available' : parseInt(e.target.value, 10) })
                     }
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value={0}>0 returned (+10 pts)</option>
                     <option value={1}>1–2 returned (+6 pts)</option>
@@ -2062,7 +2032,7 @@ export const NewEvaluation: React.FC = () => {
             {/* X: Alternative Data Block */}
             {activeBlock === 'X' && (
               <>
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Utility Bills on Time</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -2073,7 +2043,7 @@ export const NewEvaluation: React.FC = () => {
                     value={parameterInputs.utility_bills_on_time ?? 'mostly'}
                     onChange={(e) => setParameterInputs({ ...parameterInputs, utility_bills_on_time: e.target.value })}
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value="always">Always on time (+10 pts)</option>
                     <option value="mostly">Mostly on time (+7 pts)</option>
@@ -2088,7 +2058,7 @@ export const NewEvaluation: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-1.5">
+                <div className="p-3.5 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-1.5">
                   <div className="flex items-center justify-between">
                     <label className="text-xs font-bold text-ink">Tax Standing (NIF)</label>
                     <span className="text-xs font-mono font-bold text-orange-600">
@@ -2099,7 +2069,7 @@ export const NewEvaluation: React.FC = () => {
                     value={parameterInputs.nif_standing ?? 'regular'}
                     onChange={(e) => setParameterInputs({ ...parameterInputs, nif_standing: e.target.value })}
                     onBlur={() => saveDraftSnapshot()}
-                    className="w-full px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-medium"
+                    className="input-base h-9 text-xs"
                   >
                     <option value="regular">Regular / In order (+10 pts)</option>
                     <option value="irregular">Irregular (+3 pts)</option>
@@ -2139,22 +2109,25 @@ export const NewEvaluation: React.FC = () => {
         </div>
       )}
 
-      {/* STEP 4: ASSETS & INCOME (One Screen, Two Cards) */}
+      {/* STEP 4: ASSETS & INCOME */}
       {currentStep === 4 && (
-        <div className="bg-card rounded-2xl p-6 border-2 border-orange shadow-xs space-y-5 animate-in fade-in duration-200">
-          <div className="border-b border-slate-100 pb-3">
-            <h2 className="text-xl font-black font-heading text-ink">Assets and Income</h2>
-            <p className="text-xs text-slate-500">Bonus asset points and income capacity.</p>
+        <div className="card-warm bg-[#FFFFFF] p-5 sm:p-6 space-y-4 animate-page-enter">
+          <div className="flex items-center gap-3 border-b border-[#FFE7D1] pb-3">
+            <StageIconPolicy />
+            <div>
+              <h2 className="text-lg sm:text-xl font-bold font-heading text-[#111827]">Assets and Income</h2>
+              <p className="text-xs text-[#374151]">Declared physical assets and monthly income capacity.</p>
+            </div>
           </div>
 
           {/* Two Cards Layout */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
             {/* Left Card: Assets (Bonus Only) */}
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+            <div className="p-4 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-3">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-black font-heading text-ink">Physical Assets (Bonus Only)</h3>
-                  <p className="text-[11px] text-slate-500">Physical property adds up to +6 bonus points.</p>
+                  <p className="text-[11px] text-[#374151]">Physical property adds up to +6 bonus points.</p>
                 </div>
                 <span className="text-xs font-mono font-bold bg-green-100 text-green-800 px-2 py-0.5 rounded">
                   Max +6 pts
@@ -2181,7 +2154,7 @@ export const NewEvaluation: React.FC = () => {
                           ? opt === 'yes'
                             ? 'bg-green-600 text-white'
                             : 'bg-slate-700 text-white'
-                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                          : 'bg-slate-100 text-[#374151] hover:bg-slate-200'
                           }`}
                       >
                         {opt}
@@ -2208,7 +2181,7 @@ export const NewEvaluation: React.FC = () => {
                           ? opt === 'yes'
                             ? 'bg-green-600 text-white'
                             : 'bg-slate-700 text-white'
-                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                          : 'bg-slate-100 text-[#374151] hover:bg-slate-200'
                           }`}
                       >
                         {opt}
@@ -2235,7 +2208,7 @@ export const NewEvaluation: React.FC = () => {
                           ? opt === 'yes'
                             ? 'bg-green-600 text-white'
                             : 'bg-slate-700 text-white'
-                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                          : 'bg-slate-100 text-[#374151] hover:bg-slate-200'
                           }`}
                       >
                         {opt}
@@ -2262,7 +2235,7 @@ export const NewEvaluation: React.FC = () => {
                           ? opt === 'yes'
                             ? 'bg-green-600 text-white'
                             : 'bg-slate-700 text-white'
-                          : 'bg-slate-100 text-slate-500 hover:bg-slate-200'
+                          : 'bg-slate-100 text-[#374151] hover:bg-slate-200'
                           }`}
                       >
                         {opt}
@@ -2272,19 +2245,19 @@ export const NewEvaluation: React.FC = () => {
                 </div>
               </div>
 
-              <span className="text-[11px] text-slate-500 italic block">
+              <span className="text-[11px] text-[#374151] italic block">
                 Assets only add points. Missing or skipped items never reduce your score.
               </span>
             </div>
 
             {/* Right Card: Income Band */}
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+            <div className="p-4 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-3">
               <div className="flex items-center justify-between">
                 <div>
                   <h3 className="text-sm font-black font-heading text-ink">Income Band</h3>
-                  <p className="text-[11px] text-slate-500">Declared monthly income capacity.</p>
+                  <p className="text-[11px] text-[#374151]">Declared monthly income capacity.</p>
                 </div>
-                <span className="text-xs font-mono font-bold text-slate-500">USD note (~920 Kz)</span>
+                <span className="text-xs font-mono font-bold text-[#374151]">USD note (~920 Kz)</span>
               </div>
 
               {/* 6 Income Chips */}
@@ -2313,11 +2286,11 @@ export const NewEvaluation: React.FC = () => {
                     >
                       <div className="flex items-center justify-between">
                         <span className="text-xs font-bold font-mono">{band.label}</span>
-                        <span className={`text-[10px] ${isSelected ? 'text-white/80' : 'text-slate-400'}`}>
+                        <span className={`text-[10px] ${isSelected ? 'text-white/80' : 'text-[#4B5563]'}`}>
                           {band.usd}
                         </span>
                       </div>
-                      <span className={`text-[10px] block ${isSelected ? 'text-white/90' : 'text-slate-500'}`}>
+                      <span className={`text-[10px] block ${isSelected ? 'text-white/90' : 'text-[#374151]'}`}>
                         {band.tier}
                       </span>
                     </button>
@@ -2335,7 +2308,7 @@ export const NewEvaluation: React.FC = () => {
                   placeholder="e.g. 185,000 Kz"
                   className="w-full px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono focus:ring-2 focus:ring-orange-500"
                 />
-                <span className="text-[10px] text-slate-400 mt-1 block">
+                <span className="text-[10px] text-[#4B5563] mt-1 block">
                   Default is estimated from telecom spend and wallet transactions.
                 </span>
               </div>
@@ -2353,282 +2326,28 @@ export const NewEvaluation: React.FC = () => {
             </button>
             <button
               onClick={() => goToStep(5)}
-              className="px-6 py-2.5 bg-orange hover:bg-orange-btn text-white font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2"
+              className="btn-orange px-6 py-2.5 text-sm font-bold flex items-center gap-2"
             >
-              <span>{isSocialEnabled ? 'Continue to Social Profile' : 'Calculate Evaluation'}</span>
+              <span>Calculate Evaluation</span>
               <ArrowRight className="w-4 h-4" />
             </button>
           </div>
         </div>
       )}
 
-      {/* STEP 5 (CONDITIONAL): SOCIAL PROFILE INSIGHTS */}
-      {isSocialEnabled && currentStep === 5 && (
-        <div className="bg-card rounded-2xl p-6 border-2 border-orange shadow-xs space-y-5 animate-in fade-in duration-200">
-          <div className="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <div className="flex items-center gap-2">
-                <Share2 className="w-5 h-5 text-orange" />
-                <h2 className="text-xl font-black font-heading text-ink">Social Profile Insights</h2>
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-orange-soft text-orange font-bold">
-                  Optional • Consent-Based
-                </span>
-              </div>
-              <p className="text-xs text-slate-500 mt-1">
-                Scan public social posts for unverified asset signals. Skipping has zero penalty.
-              </p>
-            </div>
-            <span className="text-[10px] bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full font-bold">
-              AI-generated - approver decides
-            </span>
-          </div>
-
-          {/* Social Platform & Handle Controls */}
-          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      {/* STEP 5: EVALUATION (Score Gauge, ML Telemetry, Reasons & Cap) */}
+      {currentStep === 5 && liveScoringResult && (
+        <div className="card-warm bg-[#FFFFFF] p-5 sm:p-6 space-y-4 animate-page-enter">
+          <div className="border-b border-[#FFE7D1] pb-3 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              <StageIconAnomaly />
               <div>
-                <label className="block text-xs font-bold text-ink mb-1">Platform</label>
-                <select
-                  value={socialPlatform}
-                  onChange={(e: any) => setSocialPlatform(e.target.value)}
-                  className="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-semibold focus:ring-2 focus:ring-orange"
-                >
-                  <option value="Instagram">Instagram</option>
-                  <option value="Facebook">Facebook</option>
-                </select>
+                <h2 className="text-lg sm:text-xl font-bold font-heading text-[#111827]">Credit Evaluation</h2>
+                <p className="text-xs text-[#374151]">ML anomaly detection, dual segments, and RL credit limit.</p>
               </div>
-
-              <div>
-                <label className="block text-xs font-bold text-ink mb-1">Public Account Handle</label>
-                <div className="flex gap-2">
-                  <input
-                    type="text"
-                    value={socialHandle}
-                    onChange={(e) => setSocialHandle(e.target.value)}
-                    placeholder="e.g. thomas_mateus_demo"
-                    className="flex-1 px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono font-bold focus:ring-2 focus:ring-orange"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setIsSimulatedLoginOpen(true)}
-                    className="px-3 py-2 bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold rounded-xl transition-all whitespace-nowrap shadow-xs"
-                    title="Simulate official platform OAuth login"
-                  >
-                    Connect with Instagram (demo)
-                  </button>
-                </div>
-                <div className="flex items-center gap-2 mt-1">
-                  <span className="text-[10px] text-slate-400">Demo profiles:</span>
-                  {(['thomas_mateus_demo', 'maria_candida_demo', 'joao_demo'] as const).map((demo) => (
-                    <button
-                      key={demo}
-                      type="button"
-                      onClick={() => setSocialHandle(demo)}
-                      className="text-[10px] text-orange hover:underline font-mono"
-                    >
-                      @{demo}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Simulated Connect State Tag */}
-            {isSocialAccountConnected && (
-              <div className="p-2.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                <span>Simulated Instagram OAuth: account ownership of <strong>@{socialHandle}</strong> verified.</span>
-              </div>
-            )}
-
-            {/* Mandatory Unchecked Consent Checkbox */}
-            <div className="p-3 bg-white rounded-xl border border-orange-200 space-y-2">
-              <label className="flex items-start gap-2.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={socialConsentTicked}
-                  onChange={(e) => setSocialConsentTicked(e.target.checked)}
-                  className="mt-0.5 rounded text-orange focus:ring-orange w-4 h-4"
-                />
-                <span className="text-xs text-slate-800 font-semibold leading-relaxed">
-                  I authorize Unitel to analyse the public posts of this account for credit scoring. I can withdraw this at any time.
-                </span>
-              </label>
-              <div className="text-[10px] text-slate-500 pl-6">
-                Notice: All extracted tags are labeled "Unverified - social, consented". Social bonus is capped at +3 bonus points.
-              </div>
-            </div>
-
-            {/* Scan Action Buttons */}
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleScanSocialProfile}
-                  disabled={!socialConsentTicked || isScanningSocial}
-                  className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                    socialConsentTicked && !isScanningSocial
-                      ? 'bg-orange hover:bg-orange-btn text-white shadow-sm shadow-orange/20 cursor-pointer'
-                      : 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                  }`}
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{isScanningSocial ? 'Scanning Profile...' : 'Authorize and scan'}</span>
-                </button>
-
-                {socialTags.length > 0 && !isConsentWithdrawn && (
-                  <button
-                    type="button"
-                    onClick={handleWithdrawConsent}
-                    className="px-3.5 py-2 rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-xs font-bold transition-all cursor-pointer"
-                  >
-                    Withdraw consent
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500">
-                  Social bonus: <strong>+{liveScoringResult?.socialBonus || 0} pts</strong> (Capped at +3)
-                </span>
-                <span className="text-slate-400">•</span>
-                <span className="text-slate-500">
-                  Total combined bonus: <strong>+{liveScoringResult?.combinedBonus || 0} pts</strong> (Capped at +6)
-                </span>
-              </div>
-            </div>
-
-            {socialScanError && (
-              <div className="p-2.5 bg-red-50 border border-red-200 text-xs text-red-700 rounded-xl">
-                {socialScanError}
-              </div>
-            )}
-          </div>
-
-          {/* Extracted Evidence Tags Cards */}
-          {socialTags.length > 0 && !isConsentWithdrawn && (
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="text-xs font-black uppercase tracking-wider text-ink">
-                  AI Tag Evidence Cards ({socialTags.length} detected)
-                </h3>
-                <span className="text-[10px] font-bold text-orange">
-                  AI-generated - approver decides
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {socialTags.map((tag) => {
-                  const isAccepted = tag.status === 'accepted';
-                  return (
-                    <div
-                      key={tag.id}
-                      className={`p-3.5 rounded-xl border transition-all space-y-2 ${
-                        isAccepted
-                          ? 'border-emerald-300 bg-emerald-50/40'
-                          : 'border-slate-200 bg-slate-50 opacity-60'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-bold text-xs text-slate-900 font-mono">
-                              {tag.tag}
-                            </span>
-                            <span className="px-1.5 py-0.2 rounded bg-orange-soft text-orange text-[10px] font-bold font-mono">
-                              +{tag.bonus_points} pt{tag.bonus_points > 1 ? 's' : ''}
-                            </span>
-                          </div>
-                          <span className="text-[10px] text-slate-500 block">
-                            Confidence: {Math.round(tag.confidence * 100)}% • Evidence: [{tag.evidence_post_ids.join(', ')}]
-                          </span>
-                        </div>
-
-                        {/* Accept / Reject Buttons */}
-                        <div className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => handleToggleTagStatus(tag.id, 'accepted')}
-                            className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
-                              isAccepted ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                            }`}
-                          >
-                            Accept
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleToggleTagStatus(tag.id, 'rejected')}
-                            className={`px-2 py-1 rounded text-[11px] font-bold transition-all ${
-                              !isAccepted ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                            }`}
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </div>
-
-                      <p className="text-[11px] text-slate-700 leading-snug">
-                        {tag.reason}
-                      </p>
-
-                      <div className="text-[10px] text-slate-400 font-medium italic">
-                        Unverified - social, consented
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {isConsentWithdrawn && (
-            <div className="p-3 bg-slate-100 border border-slate-200 rounded-xl text-xs text-slate-600">
-              Consent has been withdrawn by the applicant. Social tags and bonus points have been removed from the score calculation.
-            </div>
-          )}
-
-          {/* Navigation Controls */}
-          <div className="flex justify-between items-center pt-2">
-            <button
-              type="button"
-              onClick={() => goToStep(4)}
-              className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Back to Assets</span>
-            </button>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => goToStep(evaluationStepNum)}
-                className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-100 font-bold text-xs rounded-xl transition-all cursor-pointer"
-              >
-                Skip Step
-              </button>
-              <button
-                type="button"
-                onClick={() => goToStep(evaluationStepNum)}
-                className="px-6 py-2.5 bg-orange hover:bg-orange-btn text-white font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
-              >
-                <span>Calculate Evaluation</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* STEP 5: EVALUATION (Score Gauge, Block Bars, Reasons & Cap) */}
-      {currentStep === evaluationStepNum && liveScoringResult && (
-        <div className="bg-card rounded-2xl p-6 border-2 border-orange shadow-xs space-y-5 animate-in fade-in duration-200">
-          <div className="border-b border-slate-100 pb-3 flex items-center justify-between">
-            <div>
-              <h2 className="text-xl font-black font-heading text-ink">Credit Evaluation</h2>
-              <p className="text-xs text-slate-500">Calculated from verified points model.</p>
             </div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-slate-500">Data Coverage:</span>
+              <span className="text-xs font-bold text-[#374151]">Data Coverage:</span>
               <span
                 className={`px-2.5 py-0.5 rounded-full text-xs font-bold ${liveScoringResult.dataCoverageLabel === 'High'
                   ? 'bg-green-100 text-green-800'
@@ -2644,128 +2363,56 @@ export const NewEvaluation: React.FC = () => {
 
           {/* 3-Column Evaluation Layout */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start">
-            {/* Left: Score Gauge */}
+            {/* Left: ML Anomaly Gauge & RL Decision */}
             <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 flex flex-col items-center justify-center text-center">
-              <ScoreGauge score={liveScoringResult.score} bandLabel={liveScoringResult.scoreBand.label} size={210} />
+              <ScoreGauge
+                score={Number(matchedPgSubscriber?.anomaly_score ?? 0)}
+                fraudFlag={Boolean(matchedPgSubscriber?.fraud_flag)}
+                bandLabel={matchedPgSubscriber?.rl_action_label || 'ML Pipeline Evaluated'}
+                size={210}
+              />
               <div className="mt-3 pt-3 border-t border-slate-200 w-full flex justify-between text-xs">
-                <span className="text-slate-500 font-medium">Credit Limit:</span>
+                <span className="text-[#374151] font-medium">RL Credit Limit:</span>
                 <span className="font-bold font-mono text-ink">
-                  {formatKz(liveScoringResult.limitKz)}
+                  {formatKz(Number(matchedPgSubscriber?.rl_credit_limit_kz ?? liveScoringResult.limitKz))}
                 </span>
               </div>
             </div>
 
-            {/* Middle: Horizontal Coloured Bars per Block (Always All 6 Rows) */}
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+            {/* Middle: ML Pipeline Features & Telemetry Breakdown */}
+            <div className="p-4 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-3">
               <span className="text-xs font-black text-ink uppercase tracking-wider block">
-                Points per Block
+                ML Segments & Telemetry
               </span>
 
-              <div className="space-y-2">
-                {[
-                  {
-                    code: 'P',
-                    name: 'Personal (P)',
-                    earned: Math.round(liveScoringResult.blockScores.P.earnedPoints),
-                    max: liveScoringResult.blockScores.P.effectivePoints,
-                    status: liveScoringResult.blockScores.P.status,
-                    barColor: 'bg-slate-600',
-                  },
-                  {
-                    code: 'T',
-                    name: 'Telecom (T)',
-                    earned: Math.round(liveScoringResult.blockScores.T.earnedPoints),
-                    max: liveScoringResult.blockScores.T.effectivePoints,
-                    status: liveScoringResult.blockScores.T.status,
-                    barColor: 'bg-teal-600',
-                  },
-                  {
-                    code: 'W',
-                    name: 'Wallet (W)',
-                    earned: Math.round(liveScoringResult.blockScores.W.earnedPoints),
-                    max: liveScoringResult.blockScores.W.effectivePoints,
-                    status: !walletAvailable ? 'skipped' : liveScoringResult.blockScores.W.status,
-                    barColor: 'bg-purple-600',
-                  },
-                  {
-                    code: 'B',
-                    name: 'Bank (B)',
-                    earned: Math.round(liveScoringResult.blockScores.B.earnedPoints),
-                    max: liveScoringResult.blockScores.B.effectivePoints,
-                    status: liveScoringResult.blockScores.B.status,
-                    barColor: 'bg-blue-700',
-                  },
-                  {
-                    code: 'X',
-                    name: 'Alternative (X)',
-                    earned: Math.round(liveScoringResult.blockScores.X.earnedPoints),
-                    max: liveScoringResult.blockScores.X.effectivePoints,
-                    status: liveScoringResult.blockScores.X.status,
-                    barColor: 'bg-amber-600',
-                  },
-                  {
-                    code: 'assets',
-                    name: 'Assets (bonus)',
-                    earned: liveScoringResult.assetBonus,
-                    max: 6,
-                    status: 'complete',
-                    barColor: 'bg-green-600',
-                  },
-                ].map((row) => {
-                  const isNotUsed = row.max === 0 || row.status === 'not_used';
-                  const isNil = row.status === 'nil';
-                  const isSkipped = row.status === 'skipped';
-                  const pct = isNotUsed || isNil || isSkipped ? 0 : Math.min(100, (row.earned / (row.max || 1)) * 100);
-
-                  return (
-                    <div key={row.code}>
-                      <div className="flex items-center justify-between text-xs mb-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-semibold text-slate-700">{row.name}</span>
-                          {isNil ? (
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-red-100 text-red-700 font-bold">
-                              Nil
-                            </span>
-                          ) : isSkipped ? (
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-100 text-amber-800 font-bold">
-                              Skipped
-                            </span>
-                          ) : isNotUsed ? (
-                            <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-slate-200 text-slate-500 font-semibold">
-                              Not used
-                            </span>
-                          ) : null}
-                        </div>
-                        <span className="font-mono font-bold text-ink">
-                          {row.earned} / {row.max}
-                        </span>
-                      </div>
-                      <div className="w-full h-2 rounded-full bg-slate-200 overflow-hidden">
-                        <div
-                          className={`h-full rounded-full transition-all duration-300 ${row.barColor}`}
-                          style={{ width: `${pct}%` }}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-
-                <div className="pt-2 border-t border-slate-200 flex flex-col gap-0.5">
-                  <div className="flex justify-between text-xs font-black">
-                    <span className="text-ink">Total</span>
-                    <span className="font-mono text-orange-600">
-                      {Math.round(liveScoringResult.totalPoints)} / 100
-                    </span>
-                  </div>
-                  <span className="text-[11px] text-slate-500 font-medium">
-                    No data scores Nil.
+              <div className="space-y-2 text-xs">
+                <div className="flex justify-between p-2 bg-white rounded-xl border border-slate-200">
+                  <span className="text-slate-600 font-medium">Layer 1 Segment</span>
+                  <span className="font-mono font-bold text-orange-700">{matchedPgSubscriber?.layer1_segment || resolvedSegment}</span>
+                </div>
+                <div className="flex justify-between p-2 bg-white rounded-xl border border-slate-200">
+                  <span className="text-slate-600 font-medium">Layer 2 Usage Pattern</span>
+                  <span className="font-mono font-bold text-ink">{matchedPgSubscriber?.layer2_segment || 'unassigned'}</span>
+                </div>
+                <div className="flex justify-between p-2 bg-white rounded-xl border border-slate-200">
+                  <span className="text-slate-600 font-medium">RL Agent Policy</span>
+                  <span className="font-mono font-bold text-teal-700">{matchedPgSubscriber?.rl_action_label || 'PENDING'}</span>
+                </div>
+                <div className="flex justify-between p-2 bg-white rounded-xl border border-slate-200">
+                  <span className="text-slate-600 font-medium">Early-Warning Delta</span>
+                  <span className="font-mono font-bold text-ink">{Number(matchedPgSubscriber?.early_warning_score ?? 0).toFixed(3)}</span>
+                </div>
+                <div className="flex justify-between p-2 bg-white rounded-xl border border-slate-200">
+                  <span className="text-slate-600 font-medium">Network Throughput / MOS</span>
+                  <span className="font-mono font-bold text-ink">
+                    {Number(matchedPgSubscriber?.avg_throughput_dl_kbps ?? 0).toFixed(0)} kbps • {Number(matchedPgSubscriber?.avg_volte_mos ?? 0).toFixed(2)}
                   </span>
                 </div>
               </div>
             </div>
 
             {/* Right: Plain Words Reasons */}
-            <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+            <div className="p-4 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-3">
               <span className="text-xs font-black text-ink uppercase tracking-wider block">
                 Top 3 Reasons
               </span>
@@ -2798,7 +2445,7 @@ export const NewEvaluation: React.FC = () => {
 
               {liveScoringResult.dataGaps && liveScoringResult.dataGaps.length > 0 && (
                 <div className="p-2.5 rounded-lg bg-slate-100 border border-slate-200 text-slate-600 text-[11px] font-medium flex items-center gap-1.5">
-                  <Info className="w-3.5 h-3.5 shrink-0 text-slate-500" />
+                  <Info className="w-3.5 h-3.5 shrink-0 text-[#374151]" />
                   <span>No data scores Nil. Missing records lower the evaluation score.</span>
                 </div>
               )}
@@ -2827,7 +2474,7 @@ export const NewEvaluation: React.FC = () => {
             )}
 
             {/* Score Explanation Card */}
-            <div className="p-4 rounded-xl bg-orange-soft/40 border-2 border-orange/40 space-y-3">
+            <div className="p-4 rounded-xl bg-orange-soft/40 border border-[#FFD7B5] space-y-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-1.5 font-bold text-slate-900 text-xs uppercase tracking-wider">
                   <Sparkles className="w-4 h-4 text-orange" />
@@ -2857,7 +2504,7 @@ export const NewEvaluation: React.FC = () => {
                   </p>
                 </div>
               </div>
-              <div className="text-[10px] text-slate-400 italic">
+              <div className="text-[10px] text-[#4B5563] italic">
                 Notice: AI does not calculate the score and never makes loan decisions.
               </div>
             </div>
@@ -2866,11 +2513,11 @@ export const NewEvaluation: React.FC = () => {
           {/* Navigation Actions */}
           <div className="flex justify-between items-center pt-2">
             <button
-              onClick={() => goToStep(isSocialEnabled ? 5 : 4)}
+              onClick={() => goToStep(4)}
               className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>{isSocialEnabled ? 'Back to Social Profile' : 'Back to Assets'}</span>
+              <span>Back to Assets</span>
             </button>
 
             <div className="flex items-center gap-3">
@@ -2905,18 +2552,16 @@ export const NewEvaluation: React.FC = () => {
                       evaluation_id: `eval-${Date.now()}`,
                       block_points: {} as any,
                       asset_bonus: liveScoringResult.assetBonus,
-                      social_bonus: liveScoringResult.socialBonus,
-                      social_tags: socialTags,
                       address_warning: liveScoringResult.addressWarning,
                       total_points: liveScoringResult.totalPoints,
-                      score: liveScoringResult.score,
-                      band_label: liveScoringResult.scoreBand.label,
+                      score: Number(matchedPgSubscriber?.anomaly_score ?? 0),
+                      band_label: matchedPgSubscriber?.rl_action_label || 'ML_EVALUATED',
                       confidence: liveScoringResult.dataConfidence,
                       overlay_flags: [],
                       reasons: liveScoringResult.positiveReasons,
-                      limit_kz: liveScoringResult.limitKz,
+                      limit_kz: Number(matchedPgSubscriber?.rl_credit_limit_kz ?? liveScoringResult.limitKz),
                       limit_cap_applied: liveScoringResult.limitCapApplied,
-                      score_version: liveScoringResult.scoreVersion,
+                      score_version: 'ml-pipeline-v2',
                       computed_at: liveScoringResult.computedAt,
                     },
                   });
@@ -2928,8 +2573,8 @@ export const NewEvaluation: React.FC = () => {
               </button>
 
               <button
-                onClick={() => goToStep(loanStepNum)}
-                className="px-6 py-2.5 bg-orange hover:bg-orange-btn text-white font-bold text-sm rounded-xl shadow-md transition-all flex items-center gap-2 cursor-pointer"
+                onClick={() => goToStep(6)}
+                className="btn-orange px-6 py-2.5 text-sm font-bold flex items-center gap-2 cursor-pointer"
               >
                 <span>Apply for Equipment Loan</span>
                 <ArrowRight className="w-4 h-4" />
@@ -2940,23 +2585,26 @@ export const NewEvaluation: React.FC = () => {
       )}
 
       {/* STEP 6: LOAN (Limit, Equipment Catalog, EMI & Submit) */}
-      {currentStep === loanStepNum && liveScoringResult && (
-        <div className="bg-card rounded-2xl p-6 border-2 border-orange shadow-xs space-y-5 animate-in fade-in duration-200">
-          <div className="border-b border-slate-100 pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div>
-              <h2 className="text-xl font-black font-heading text-ink">Equipment Loan</h2>
-              <p className="text-xs text-slate-500">Select equipment and affordable EMI plan.</p>
+      {currentStep === 6 && liveScoringResult && (
+        <div className="card-warm bg-[#FFFFFF] p-5 sm:p-6 space-y-4 animate-page-enter">
+          <div className="border-b border-[#FFE7D1] pb-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <StageIconPolicy />
+              <div>
+                <h2 className="text-lg sm:text-xl font-bold font-heading text-[#111827]">Equipment Loan</h2>
+                <p className="text-xs text-[#374151]">Select equipment and an affordable monthly EMI plan.</p>
+              </div>
             </div>
 
             {/* Approved Limit Banner */}
-            <div className="px-4 py-2 bg-gradient-to-r from-orange-500 to-amber-500 text-white rounded-xl shadow-sm text-right">
-              <span className="text-[10px] uppercase font-bold tracking-wider block opacity-90">
+            <div className="px-4 py-2.5 bg-orange-soft border border-orange-border text-[#111827] rounded-2xl text-right">
+              <span className="text-[10px] uppercase font-bold tracking-wider block text-orange-900">
                 Approved Credit Limit
               </span>
-              <span className="text-lg font-black font-mono">
+              <span className="text-lg font-bold font-mono text-[#111827]">
                 {formatKz(liveScoringResult.limitKz)}
               </span>
-              <span className="text-[10px] block opacity-85">
+              <span className="text-[10px] block text-[#374151]">
                 (about USD {Math.round(liveScoringResult.limitKz / 920)})
               </span>
             </div>
@@ -2969,12 +2617,12 @@ export const NewEvaluation: React.FC = () => {
                 <span className="text-xs font-black text-ink uppercase tracking-wider">
                   Select Equipment
                 </span>
-                <span className="text-[11px] text-slate-500 font-medium">
+                <span className="text-[11px] text-[#374151] font-medium">
                   ({equipmentList.length} available)
                 </span>
               </div>
               <div className="flex items-center gap-2.5">
-                <span className="text-xs text-slate-500 font-medium hidden sm:inline">
+                <span className="text-xs text-[#374151] font-medium hidden sm:inline">
                   Filtered by your credit limit
                 </span>
                 <button
@@ -3015,7 +2663,7 @@ export const NewEvaluation: React.FC = () => {
                     )}
 
                     <div className="flex items-center justify-between gap-1 mb-1">
-                      <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block truncate">
+                      <span className="text-[10px] font-bold text-[#4B5563] uppercase tracking-wider block truncate">
                         {eq.category.replace('_', ' ')}
                       </span>
                       {eq.is_custom && (
@@ -3028,7 +2676,7 @@ export const NewEvaluation: React.FC = () => {
                             tabIndex={0}
                             title="Delete custom equipment"
                             onClick={(e) => handleDeleteCustomEquipment(e, eq.id)}
-                            className="p-0.5 rounded text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                            className="p-0.5 rounded text-[#4B5563] hover:text-red-600 hover:bg-red-50 transition-colors"
                           >
                             <Trash2 className="w-3 h-3" />
                           </span>
@@ -3065,7 +2713,7 @@ export const NewEvaluation: React.FC = () => {
                   <span className="text-xs font-extrabold text-ink block group-hover:text-orange-600">
                     + Customize Equipment
                   </span>
-                  <span className="text-[10px] text-slate-500 block leading-tight mt-0.5">
+                  <span className="text-[10px] text-[#374151] block leading-tight mt-0.5">
                     Add custom device & amount
                   </span>
                 </div>
@@ -3077,7 +2725,7 @@ export const NewEvaluation: React.FC = () => {
           </div>
 
           {/* Block 3: EMI Plan & Affordability Check */}
-          <div className="p-4 bg-slate-50 rounded-2xl border border-slate-200 space-y-3">
+          <div className="p-4 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5] space-y-3">
             <span className="text-xs font-black text-ink uppercase tracking-wider block">
               Repayment Term & Monthly EMI
             </span>
@@ -3103,7 +2751,7 @@ export const NewEvaluation: React.FC = () => {
 
               <div className="p-3 bg-white rounded-xl border border-slate-200 flex items-center justify-between">
                 <div>
-                  <span className="text-[10px] font-bold text-slate-400 uppercase block">Monthly Installment</span>
+                  <span className="text-[10px] font-bold text-[#4B5563] uppercase block">Monthly Installment</span>
                   <span className="text-lg font-black font-mono text-ink">
                     {formatKz(monthlyEmi)} / mo
                   </span>
@@ -3117,7 +2765,7 @@ export const NewEvaluation: React.FC = () => {
                     {isEmiOverCap ? <AlertOctagon className="w-3.5 h-3.5" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
                     <span>{emiSharePct}% of income</span>
                   </span>
-                  <span className="text-[10px] text-slate-400 block mt-0.5">
+                  <span className="text-[10px] text-[#4B5563] block mt-0.5">
                     {isEmiOverCap ? 'Exceeds 30% cap threshold' : 'Within 30% affordability cap'}
                   </span>
                 </div>
@@ -3128,7 +2776,7 @@ export const NewEvaluation: React.FC = () => {
           {/* Submit Loan Button */}
           <div className="flex justify-between items-center pt-2">
             <button
-              onClick={() => goToStep(evaluationStepNum)}
+              onClick={() => goToStep(5)}
               className="px-4 py-2 border border-slate-200 text-slate-600 hover:bg-slate-50 font-bold text-xs rounded-xl transition-all flex items-center gap-1.5 cursor-pointer"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
@@ -3151,7 +2799,7 @@ export const NewEvaluation: React.FC = () => {
       <Modal
         isOpen={isCustomEquipmentModalOpen}
         onClose={() => setIsCustomEquipmentModalOpen(false)}
-        className="bg-white rounded-2xl max-w-lg md:max-w-xl w-full p-5 sm:p-6 shadow-2xl border-2 border-orange space-y-4 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-lg md:max-w-xl w-full p-5 sm:p-6 shadow-2xl border border-[#FFD7B5] space-y-4 animate-in zoom-in-95 duration-150"
       >
         <div>
           {/* Header */}
@@ -3162,7 +2810,7 @@ export const NewEvaluation: React.FC = () => {
               </div>
               <div>
                 <h3 className="text-base font-black font-heading text-ink">Customize Equipment</h3>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-[#374151]">
                   Add a custom device, appliance, or kit with custom pricing.
                 </p>
               </div>
@@ -3170,7 +2818,7 @@ export const NewEvaluation: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsCustomEquipmentModalOpen(false)}
-              className="text-slate-400 hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors"
+              className="text-[#4B5563] hover:text-slate-600 p-1.5 rounded-lg hover:bg-slate-100 transition-colors"
             >
               <X className="w-4 h-4" />
             </button>
@@ -3180,18 +2828,18 @@ export const NewEvaluation: React.FC = () => {
           {liveScoringResult && (
             <div className="p-3 bg-peach/40 border border-orange-200 rounded-xl flex items-center justify-between text-xs mb-3">
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">
+                <span className="text-[10px] uppercase font-bold text-[#374151] block">
                   Customer Approved Credit Limit
                 </span>
                 <span className="font-mono font-black text-sm text-orange-600">
                   {formatKz(liveScoringResult.limitKz)}
                 </span>
-                <span className="text-[10px] text-slate-500 block">
-                  Score: {liveScoringResult.score} ({liveScoringResult.scoreBand.label})
+                <span className="text-[10px] text-[#374151] block">
+                  Anomaly: {Number(matchedPgSubscriber?.anomaly_score ?? 0).toFixed(3)} ({matchedPgSubscriber?.rl_action_label || 'ML Policy'})
                 </span>
               </div>
               <div className="text-right">
-                <span className="text-[10px] uppercase font-bold text-slate-500 block">
+                <span className="text-[10px] uppercase font-bold text-[#374151] block">
                   Monthly Income
                 </span>
                 <span className="font-mono font-bold text-xs text-ink">
@@ -3256,7 +2904,7 @@ export const NewEvaluation: React.FC = () => {
                   Equipment Price (Kz) *
                 </label>
                 <div className="relative">
-                  <span className="absolute left-3 top-2 text-xs font-bold text-slate-400">Kz</span>
+                  <span className="absolute left-3 top-2 text-xs font-bold text-[#4B5563]">Kz</span>
                   <input
                     type="text"
                     value={customEqPriceKz}
@@ -3274,7 +2922,7 @@ export const NewEvaluation: React.FC = () => {
 
             {/* Quick Price Suggestion Chips */}
             <div>
-              <span className="text-[10px] font-bold text-slate-400 block mb-1">
+              <span className="text-[10px] font-bold text-[#4B5563] block mb-1">
                 Quick Amounts:
               </span>
               <div className="flex flex-wrap gap-1.5">
@@ -3307,7 +2955,7 @@ export const NewEvaluation: React.FC = () => {
             {parsedCustomPrice > 0 && liveScoringResult && (
               <div className="p-3 rounded-xl border space-y-2 bg-slate-50 border-slate-200">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-bold uppercase text-slate-400">
+                  <span className="text-[10px] font-bold uppercase text-[#4B5563]">
                     Live Limit Check
                   </span>
                   <span
@@ -3335,7 +2983,7 @@ export const NewEvaluation: React.FC = () => {
                     const emi = Math.round(parsedCustomPrice / term);
                     return (
                       <div key={term} className="p-1.5 bg-white rounded-lg border border-slate-100">
-                        <span className="text-[9px] font-bold text-slate-400 block">{term} Mo</span>
+                        <span className="text-[9px] font-bold text-[#4B5563] block">{term} Mo</span>
                         <span className="text-[10px] font-black font-mono text-ink block">
                           {formatKz(emi)}
                         </span>
@@ -3344,7 +2992,7 @@ export const NewEvaluation: React.FC = () => {
                   })}
                 </div>
 
-                <div className="text-[10px] text-slate-500 flex justify-between items-center pt-0.5">
+                <div className="text-[10px] text-[#374151] flex justify-between items-center pt-0.5">
                   <span>At 6-month term (recommended):</span>
                   <span className={`font-bold ${customSharePct > 30 ? 'text-amber-700' : 'text-green-700'}`}>
                     {customSharePct}% of income {customSharePct > 30 ? '(Over 30% cap)' : '(Affordable)'}
@@ -3365,7 +3013,7 @@ export const NewEvaluation: React.FC = () => {
               <button
                 type="submit"
                 disabled={!customEqName.trim() || parsedCustomPrice <= 0}
-                className="px-5 py-2 bg-orange-600 hover:bg-orange-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center gap-1.5"
+                className="px-5 py-2 bg-orange-600 hover:bg-orange-700 disabled:bg-slate-200 disabled:text-[#4B5563] text-white font-bold text-xs rounded-xl shadow-sm transition-all flex items-center gap-1.5"
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>Add & Select Equipment</span>
@@ -3379,7 +3027,7 @@ export const NewEvaluation: React.FC = () => {
       <Modal
         isOpen={showEmailPreviewModal && !!submittedApp}
         onClose={() => setShowEmailPreviewModal(false)}
-        className="bg-white rounded-2xl max-w-xl md:max-w-2xl w-full p-6 sm:p-7 shadow-2xl border-2 border-orange/40 space-y-4 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-xl md:max-w-2xl w-full p-6 sm:p-7 shadow-2xl border border-[#FFD7B5] space-y-4 animate-in zoom-in-95 duration-150"
       >
         {submittedApp && (
           <div>
@@ -3390,12 +3038,12 @@ export const NewEvaluation: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-base font-black font-heading text-ink">Application Submitted</h3>
-                  <span className="text-[11px] font-mono text-slate-500">Application ID: {submittedApp.applicationNo || submittedApp.id}</span>
+                  <span className="text-[11px] font-mono text-[#374151]">Application ID: {submittedApp.applicationNo || submittedApp.id}</span>
                 </div>
               </div>
               <button
                 onClick={() => setShowEmailPreviewModal(false)}
-                className="text-slate-400 hover:text-slate-600 p-1"
+                className="text-[#4B5563] hover:text-slate-600 p-1"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3404,23 +3052,23 @@ export const NewEvaluation: React.FC = () => {
             {/* Auto-Written Summary (4 Lines) */}
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1.5">
               <div className="flex justify-between">
-                <span className="text-slate-500">Applicant:</span>
+                <span className="text-[#374151]">Applicant:</span>
                 <span className="font-bold text-ink">{customer.fullName} ({customer.msisdn})</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Segment & Score:</span>
+                <span className="text-[#374151]">Segment & ML Policy:</span>
                 <span className="font-bold text-ink">
-                  {resolvedSegment} • Score: {liveScoringResult?.score} ({liveScoringResult?.scoreBand.label})
+                  {resolvedSegment} • Anomaly: {Number(matchedPgSubscriber?.anomaly_score ?? 0).toFixed(3)} ({matchedPgSubscriber?.rl_action_label || 'RL Policy'})
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Equipment:</span>
+                <span className="text-[#374151]">Equipment:</span>
                 <span className="font-bold text-ink">
                   {selectedEquipment.name} ({formatKz(selectedEquipment.price_kz)})
                 </span>
               </div>
               <div className="flex justify-between">
-                <span className="text-slate-500">Repayment Plan:</span>
+                <span className="text-[#374151]">Repayment Plan:</span>
                 <span className="font-bold text-orange-600">
                   {formatKz(monthlyEmi)} / mo over {selectedTermMonths} months ({emiSharePct}% share)
                 </span>
@@ -3437,11 +3085,11 @@ export const NewEvaluation: React.FC = () => {
                 <p className="font-semibold text-ink">
                   Subject: New Loan Application Submitted (Application ID: {submittedApp.applicationNo || submittedApp.id}) - {customer.fullName}
                 </p>
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-[#374151]">
                   A new credit evaluation and equipment financing application has been submitted for {selectedEquipment.name} ({formatKz(selectedEquipment.price_kz)}).
                 </p>
                 <div className="p-2 bg-peach/40 rounded border border-orange-100 text-[11px] font-mono text-orange-950">
-                  Score: {liveScoringResult?.score} • EMI: {formatKz(monthlyEmi)}/mo • Affordability: {emiSharePct}%
+                  Anomaly: {Number(matchedPgSubscriber?.anomaly_score ?? 0).toFixed(3)} • EMI: {formatKz(monthlyEmi)}/mo • Affordability: {emiSharePct}%
                 </div>
               </div>
             </div>
@@ -3469,65 +3117,6 @@ export const NewEvaluation: React.FC = () => {
             </div>
           </div>
         )}
-      </Modal>
-
-      {/* SIMULATED INSTAGRAM OAUTH MODAL */}
-      <Modal
-        isOpen={isSimulatedLoginOpen}
-        onClose={() => setIsSimulatedLoginOpen(false)}
-        className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border-2 border-orange/40 space-y-4"
-      >
-        <div className="flex items-center justify-between border-b pb-3">
-          <div className="flex items-center gap-2">
-            <Share2 className="w-5 h-5 text-orange" />
-            <h3 className="text-base font-black font-heading text-slate-900">
-              Instagram Account Verification
-            </h3>
-          </div>
-          <button
-            onClick={() => setIsSimulatedLoginOpen(false)}
-            className="text-slate-400 hover:text-slate-600"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        <div className="p-3 bg-orange-soft/40 border border-orange-200 rounded-xl text-xs space-y-1">
-          <span className="font-bold text-orange block">Simulated Platform OAuth Login</span>
-          <p className="text-slate-700 leading-relaxed text-[11px]">
-            Simulates official platform OAuth to prove subscriber account ownership for <strong>@{socialHandle}</strong>. In accordance with compliance, Unitel does not scrape real Facebook or Instagram accounts without official API approval.
-          </p>
-        </div>
-
-        <div className="space-y-2 text-xs">
-          <label className="block text-slate-700 font-semibold">Account Handle:</label>
-          <input
-            type="text"
-            readOnly
-            value={`@${socialHandle}`}
-            className="w-full px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl font-mono text-slate-800"
-          />
-        </div>
-
-        <div className="flex justify-end gap-2 pt-2 border-t">
-          <button
-            type="button"
-            onClick={() => setIsSimulatedLoginOpen(false)}
-            className="px-4 py-2 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setIsSocialAccountConnected(true);
-              setIsSimulatedLoginOpen(false);
-            }}
-            className="px-4 py-2 bg-orange hover:bg-orange-btn text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
-          >
-            Confirm Ownership (Simulated)
-          </button>
-        </div>
       </Modal>
     </div>
   );

@@ -195,13 +195,13 @@ export function generateTemplateAiResponse(task: AiTask, payload: any): AiTaskRe
 
     case 'risk_brief': {
       const {
-        total_applications = 14,
-        approval_rate = '71%',
-        avg_score = 668,
-        active_portfolio_kz = 3450000,
+        total_applications = 0,
+        approval_rate = '0%',
+        avg_score = 0,
+        active_portfolio_kz = 0,
       } = payload || {};
 
-      const text = `Executive Portfolio Risk Brief: The financing portfolio currently tracks ${total_applications} evaluated applications with a cumulative approval rate of ${approval_rate}. The portfolio mean subscriber proxy score stands at ${avg_score} (Acceptable/Good tier) with total financed equipment value of ${formatKz(active_portfolio_kz)}. Key Underwriting Recommendation: Expand financing allowances for Unitel Money wallet merchants who hold a 12+ month SIM tenure, while enforcing a mandatory 15% downpayment on applicants with thin utility verification.`;
+      const text = `Executive Portfolio Risk Brief: The financing portfolio currently tracks ${total_applications} evaluated applications with an approval rate of ${approval_rate}. Mean anomaly risk stands at ${Number(avg_score).toFixed(3)} with total financed value of ${formatKz(active_portfolio_kz)}.`;
 
       return {
         task,
@@ -239,7 +239,7 @@ export async function callAiTask(task: AiTask, payload: any): Promise<AiTaskResu
 
   // mode === 'api': attempt POST to server
   try {
-    const res = await fetch(`/api/ai/${task}`, {
+    const res = await fetch(`/api/ml/ai/${task}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

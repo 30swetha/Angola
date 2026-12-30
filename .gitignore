@@ -31,6 +31,18 @@ env.txt
 # Temp nested folders
 Angola_Unitel/
 
-# Python bytecode
+# Python bytecode & virtual environments
 __pycache__/
 *.pyc
+.venv/
+venv/
+
+# Runtime artifacts & local databases
+.runtime/
+data/local_clickhouse.duckdb
+data/local_postgres.sqlite
+data/live_network_data.xlsx
+data/angola_ref_state.json
+
+# TypeScript build cache
+*.tsbuildinfo

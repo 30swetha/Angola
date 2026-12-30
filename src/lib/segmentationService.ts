@@ -4,6 +4,7 @@
  */
 
 import { SegmentCode } from '../types';
+import { getAuthHeaders } from './authClient';
 
 export interface CustomerMLFeatures {
   sim_age_months: number;
@@ -29,7 +30,7 @@ export async function predictCustomerSegment(
   try {
     const res = await fetch('/api/ml/segment', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
       body: JSON.stringify(features),
     });
 

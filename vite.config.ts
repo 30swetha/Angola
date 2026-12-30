@@ -185,6 +185,24 @@ export default defineConfig(({ mode }) => {
     server: {
       port: Number(process.env.PORT) || 5173,
       cors: true,
+      proxy: {
+        '/api/ml': {
+          target: 'http://127.0.0.1:8000',
+          changeOrigin: true,
+          rewrite: (p) => p.replace(/^\/api\/ml/, ''),
+        },
+      },
+    },
+    preview: {
+      port: 4173,
+      strictPort: true,
+      proxy: {
+        '/api/ml': {
+          target: 'http://127.0.0.1:8000',
+          changeOrigin: true,
+          rewrite: (p) => p.replace(/^\/api\/ml/, ''),
+        },
+      },
     },
   };
 });

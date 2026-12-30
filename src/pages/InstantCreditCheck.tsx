@@ -1,413 +1,480 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { PageHeader } from '../components/PageHeader';
 import { ScoreGauge } from '../components/ScoreGauge';
+import { FetchProgressSequence, FetchStepItem } from '../components/FetchProgressSequence';
 import { formatKz } from '../lib/money';
-import { calculateCreditScore } from '../lib/scoring';
+import { useAuth } from '../context/AuthContext';
 import {
-  SEEDED_DEMO_CUSTOMERS,
-  demoProfileToScoringInputs,
-  normalizePhoneNumber,
+  lookupSubscribersInPostgres,
+  fetchSubscriberDetail,
+  SubscriberDetailResponse,
 } from '../lib/dataSources';
 import {
   Search,
   Sparkles,
   Database,
-  CheckCircle2,
-  XCircle,
   ArrowRight,
+  AlertTriangle,
+  ShieldAlert,
+  Layers,
+  Activity,
 } from 'lucide-react';
 
-interface RegistryQueryStep {
-  name: string;
-  source: string;
-  found: boolean;
-  tag: string;
-  detail: string;
-}
+type SearchByMode = 'all' | 'msisdn' | 'imsi' | 'city' | 'device';
+
+const SEARCH_MODES: Array<{ id: SearchByMode; label: string; placeholder: string }> = [
+  { id: 'all', label: 'Any Field', placeholder: 'Enter MSISDN hash, IMSI hash, city (e.g. Luanda), or device...' },
+  { id: 'msisdn', label: 'MSISDN Hash', placeholder: 'Enter subscriber MSISDN hash...' },
+  { id: 'imsi', label: 'IMSI Hash', placeholder: 'Enter subscriber IMSI hash...' },
+  { id: 'city', label: 'City / Province', placeholder: 'e.g. Luanda, Benguela, Huambo...' },
+  { id: 'device', label: 'Device Model', placeholder: 'e.g. Samsung, Xiaomi, Apple...' },
+];
 
 export const InstantCreditCheck: React.FC = () => {
   const navigate = useNavigate();
-  const [searchInput, setSearchInput] = useState<string>('+244 923 000 104'); // Pedro Santos default
-  const [isQuerying, setIsQuerying] = useState<boolean>(false);
-  const [activeStepIndex, setActiveStepIndex] = useState<number>(6);
-  const [evaluatedResult, setEvaluatedResult] = useState<any | null>(null);
-  const [customerProfile, setCustomerProfile] = useState<any | null>(null);
+  const { role } = useAuth();
+  const [searchBy, setSearchBy] = useState<SearchByMode>('all');
+  const [searchInput, setSearchInput] = useState<string>('');
+  const [isQuerying, setIsQuerying] = useState<boolean>(true);
+  const [fetchStepIdx, setFetchStepIdx] = useState<number>(0);
+  const [error, setError] = useState<string | null>(null);
+  const [matches, setMatches] = useState<any[]>([]);
+  const [selectedRecord, setSelectedRecord] = useState<any | null>(null);
+  const [detail, setDetail] = useState<SubscriberDetailResponse | null>(null);
+  const tickRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  const [registrySteps, setRegistrySteps] = useState<RegistryQueryStep[]>([
-    { name: 'Telecom CDR', source: 'Unitel Core Telecom', found: true, tag: 'From Unitel', detail: '60 months tenure • 12/12 recharges' },
-    { name: 'Unitel Money', source: 'Unitel Money Gateway', found: true, tag: 'From Unitel Money', detail: 'Active 24m • Regular utility payments' },
-    { name: 'Bank Gateway', source: 'Banco BAI / BFA Interbank', found: true, tag: 'From Bank (demo)', detail: 'Direct payroll • 520,000 Kz avg balance' },
-    { name: 'Asset Registries', source: 'Land & Vehicle Registry', found: true, tag: 'From Registry (demo)', detail: 'Registered house, land title & car' },
-    { name: 'Utility Grid', source: 'ENDE Electric Prepaid', found: true, tag: 'From Utility (demo)', detail: '100% on-time bill payments' },
-    { name: 'Civil Identity', source: 'National Civil ID & SIM', found: true, tag: 'Verified Match', detail: 'Identity match confirmed' },
-  ]);
+  const loadMatches = useCallback(async (query: string) => {
+    if (tickRef.current) clearInterval(tickRef.current);
+    setIsQuerying(true);
+    setFetchStepIdx(1);
+    setError(null);
 
-  // Initial calculation on mount
-  useEffect(() => {
-    handleRunCheck('+244 923 000 104');
+    let step = 1;
+    tickRef.current = setInterval(() => {
+      step = Math.min(5, step + 1);
+      setFetchStepIdx(step);
+    }, 110);
+
+    try {
+      const items = await lookupSubscribersInPostgres(query);
+      setMatches(items);
+      if (items.length > 0) {
+        const top = items[0];
+        setSelectedRecord(top);
+        const full = await fetchSubscriberDetail(top.imsi_hash).catch(() => null);
+        setDetail(full);
+      } else {
+        setSelectedRecord(null);
+        setDetail(null);
+      }
+      setFetchStepIdx(6);
+    } catch (e: any) {
+      setError(e?.message || 'Unable to query PostgreSQL ML registry');
+      setMatches([]);
+      setSelectedRecord(null);
+      setDetail(null);
+    } finally {
+      if (tickRef.current) {
+        clearInterval(tickRef.current);
+        tickRef.current = null;
+      }
+      setIsQuerying(false);
+    }
   }, []);
 
-  const handleRunCheck = (rawQuery: string) => {
+  useEffect(() => {
+    loadMatches('');
+    return () => {
+      if (tickRef.current) clearInterval(tickRef.current);
+    };
+  }, [loadMatches]);
+
+  const handleSelectCandidate = async (item: any) => {
     setIsQuerying(true);
-    setActiveStepIndex(0);
-
-    const digits = normalizePhoneNumber(rawQuery);
-    const key = Object.keys(SEEDED_DEMO_CUSTOMERS).find((k) => digits.endsWith(k.slice(-9))) || '244923000104';
-    const profile = SEEDED_DEMO_CUSTOMERS[key] || SEEDED_DEMO_CUSTOMERS['244923000104'];
-
-    setCustomerProfile(profile);
-
-    // Sequential tick animation
-    let step = 0;
-    const interval = setInterval(() => {
-      step++;
-      setActiveStepIndex(step);
-      if (step >= 6) {
-        clearInterval(interval);
-        const inputs = demoProfileToScoringInputs(profile);
-        const res = calculateCreditScore(inputs);
-        setEvaluatedResult(res);
-
-        setRegistrySteps([
-          {
-            name: 'Telecom CDR',
-            source: 'Unitel Core Telecom',
-            found: profile.telecom !== null,
-            tag: profile.telecom ? 'From Unitel' : 'No record',
-            detail: profile.telecom ? `${profile.telecom.tenure_months}m tenure • ${profile.telecom.recharge_regularity}` : 'No CDR found',
-          },
-          {
-            name: 'Unitel Money',
-            source: 'Unitel Money Gateway',
-            found: profile.wallet?.has_wallet ?? false,
-            tag: profile.wallet?.has_wallet ? 'From Unitel Money' : 'No record',
-            detail: profile.wallet?.has_wallet ? `${profile.wallet.wallet_tenure_months}m active • regular inflow` : 'No wallet account',
-          },
-          {
-            name: 'Bank Gateway',
-            source: 'Interbank Network',
-            found: profile.bank?.has_bank_account ?? false,
-            tag: profile.bank?.has_bank_account ? 'From Bank (demo)' : 'No record',
-            detail: profile.bank?.has_bank_account ? `Bank account found (${profile.bank.bounced_cheques_12m} returns)` : 'Unbanked / No record',
-          },
-          {
-            name: 'Asset Registries',
-            source: 'Land & Vehicle Registry',
-            found: profile.assets?.has_vehicle || profile.assets?.has_registered_house || false,
-            tag: profile.assets?.has_vehicle ? 'From Registry (demo)' : 'No record',
-            detail: profile.assets?.has_registered_house ? 'Registered property verified' : profile.assets?.has_vehicle ? 'Motor vehicle verified' : 'No titled property',
-          },
-          {
-            name: 'Utility Grid',
-            source: 'ENDE Electric Prepaid',
-            found: profile.utility !== null,
-            tag: profile.utility ? 'From Utility (demo)' : 'No record',
-            detail: profile.utility ? `${profile.utility.payment_regularity} electricity payments` : 'No meter record',
-          },
-          {
-            name: 'Civil Identity',
-            source: 'National Civil ID & SIM',
-            found: profile.telecom !== null,
-            tag: profile.telecom ? 'Verified Match' : 'Unverified',
-            detail: profile.telecom ? 'Identity match confirmed' : 'No registration match',
-          },
-        ]);
-
-        setIsQuerying(false);
-      }
-    }, 180);
+    setFetchStepIdx(2);
+    setSelectedRecord(item);
+    setSearchInput(
+      searchBy === 'imsi'
+        ? item.imsi_hash
+        : searchBy === 'city'
+        ? item.home_city || ''
+        : searchBy === 'device'
+        ? item.device_model || ''
+        : item.msisdn_hash || item.imsi_hash
+    );
+    try {
+      const full = await fetchSubscriberDetail(item.imsi_hash);
+      setDetail(full);
+    } catch {
+      setDetail(null);
+    } finally {
+      setFetchStepIdx(6);
+      setIsQuerying(false);
+    }
   };
 
+  const activeModeMeta = SEARCH_MODES.find((m) => m.id === searchBy) || SEARCH_MODES[0];
+
+  const baseSteps: Array<{ label: string; found: boolean; detail: string }> = selectedRecord
+    ? [
+        {
+          label: 'Subscriber profile (ref_subscriber)',
+          found: Boolean(selectedRecord.imsi_hash),
+          detail: selectedRecord.home_city ? `${selectedRecord.home_city} • ${selectedRecord.tenure_months ?? 0}m tenure` : 'Matched',
+        },
+        {
+          label: 'Telecom & network KPIs (subscriber_features)',
+          found: selectedRecord.network_sessions_count !== null && selectedRecord.network_sessions_count !== undefined,
+          detail:
+            selectedRecord.network_sessions_count !== null && selectedRecord.network_sessions_count !== undefined
+              ? `${selectedRecord.network_sessions_count} sessions • ${Number(selectedRecord.avg_throughput_dl_kbps ?? 0).toFixed(0)} kbps`
+              : 'Not computed yet',
+        },
+        {
+          label: 'Dual-layer HDBSCAN + GMM segmentation',
+          found: Boolean(selectedRecord.layer1_segment),
+          detail: selectedRecord.layer1_segment
+            ? `L1: ${selectedRecord.layer1_segment} • L2: ${selectedRecord.layer2_segment || '—'}`
+            : 'Pending model',
+        },
+        {
+          label: 'Anomaly detection (Autoencoder + Isolation Forest)',
+          found: selectedRecord.anomaly_score !== null && selectedRecord.anomaly_score !== undefined,
+          detail:
+            selectedRecord.anomaly_score !== null && selectedRecord.anomaly_score !== undefined
+              ? `Anomaly risk ${Number(selectedRecord.anomaly_score).toFixed(3)}`
+              : 'Pending score',
+        },
+        {
+          label: 'Trajectory forecast (early-warning deltas)',
+          found: selectedRecord.early_warning_score !== null && selectedRecord.early_warning_score !== undefined,
+          detail:
+            selectedRecord.early_warning_score !== null && selectedRecord.early_warning_score !== undefined
+              ? `Early warning ${Number(selectedRecord.early_warning_score).toFixed(3)}`
+              : 'Pending score',
+        },
+        {
+          label: 'PPO reinforcement learning decision (loan_decisions)',
+          found: Boolean(selectedRecord.rl_action_label),
+          detail: `${selectedRecord.rl_action_label || 'Pending RL'} • ${formatKz(Number(selectedRecord.rl_credit_limit_kz ?? 0))}`,
+        },
+      ]
+    : [
+        { label: 'Subscriber profile (ref_subscriber)', found: false, detail: 'Waiting for match' },
+        { label: 'Telecom & network KPIs (subscriber_features)', found: false, detail: 'Waiting for match' },
+        { label: 'Dual-layer HDBSCAN + GMM segmentation', found: false, detail: 'Waiting for match' },
+        { label: 'Anomaly detection (Autoencoder + Isolation Forest)', found: false, detail: 'Waiting for match' },
+        { label: 'Trajectory forecast (early-warning deltas)', found: false, detail: 'Waiting for match' },
+        { label: 'PPO reinforcement learning decision (loan_decisions)', found: false, detail: 'Waiting for match' },
+      ];
+
+  const fetchSteps: FetchStepItem[] = baseSteps.map((st, idx) => {
+    if (isQuerying) {
+      if (idx < fetchStepIdx) return { label: st.label, status: 'done', detail: st.detail };
+      if (idx === fetchStepIdx) return { label: st.label, status: 'loading' };
+      return { label: st.label, status: 'pending' };
+    }
+    return {
+      label: st.label,
+      status: st.found ? 'done' : 'missing',
+      detail: st.detail,
+    };
+  });
+
+  const progressPct = isQuerying ? Math.min(92, Math.round(((fetchStepIdx + 1) / 6) * 100)) : selectedRecord ? 100 : 0;
+
+  const modelOut = detail?.model_output;
+  const anomalyScore =
+    modelOut?.anomaly_score ??
+    (selectedRecord?.anomaly_score !== null && selectedRecord?.anomaly_score !== undefined
+      ? Number(selectedRecord.anomaly_score)
+      : 0);
+  const fraudFlag = Boolean(modelOut?.fraud_flag ?? selectedRecord?.fraud_flag);
+  const rlLabel = modelOut?.rl_action_label ?? selectedRecord?.rl_action_label ?? 'PENDING';
+  const rlLimit = Number(modelOut?.rl_credit_limit_kz ?? selectedRecord?.rl_credit_limit_kz ?? 0);
+  const rlTerm = Number(modelOut?.rl_recommended_term_months ?? selectedRecord?.rl_recommended_term_months ?? 0);
+  const ewScore = Number(modelOut?.early_warning_score ?? selectedRecord?.early_warning_score ?? 0);
+  const anomalyReasons = modelOut?.anomaly_reasons || selectedRecord?.anomaly_reasons || [];
+
   return (
-    <div className="space-y-4 w-full min-w-0 max-w-full pb-8">
-      {/* Page Header Strip */}
+    <div className="space-y-5 w-full min-w-0 max-w-full pb-10">
       <PageHeader
-        title="Instant Credit Check"
-        helperText="Real-time calculation from stored data sources."
+        title="Instant ML Lookup"
+        helperText="Live PostgreSQL subscriber lookup across features, dual segments, anomaly & RL outputs."
         icon={Sparkles}
-        badgeText="Real-Time Scoring Demo"
+        badgeText="PostgreSQL + FastAPI ML"
       />
 
-      {/* Search & Presets Card */}
-      <div className="bg-card rounded-2xl p-5 border-2 border-orange shadow-xs space-y-3">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      {/* Pattern 1: Segmented Search Tabs + Prominent Search Bar + One-Line Result Message */}
+      <div className="card-warm p-6 sm:p-7 bg-[#FFFFFF] space-y-4">
+        <div className="space-y-2.5">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-[#374151] block">
+            Search By
+          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {SEARCH_MODES.map((m) => {
+              const active = searchBy === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setSearchBy(m.id)}
+                  className={`px-4 py-2 rounded-xl text-xs font-bold font-heading transition-all cursor-pointer ${
+                    active
+                      ? 'bg-orange text-white shadow-xs border border-orange-btn'
+                      : 'bg-[#FFFFFF] text-[#111827] border border-[#FFD7B5] hover:bg-orange-soft hover:border-orange-border'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            loadMatches(searchInput);
+          }}
+          className="flex flex-col sm:flex-row sm:items-center gap-3"
+        >
           <div className="relative flex-1">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#374151] absolute left-4 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchInput}
               onChange={(e) => setSearchInput(e.target.value)}
-              placeholder="Enter mobile number (+244 9XX...) or National ID..."
-              className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-semibold focus:ring-2 focus:ring-orange focus:bg-white"
+              placeholder={activeModeMeta.placeholder}
+              className="w-full h-12 pl-11 pr-4 bg-[#FFFFFF] border border-[#FFD7B5] rounded-2xl text-sm font-mono font-semibold text-[#111827] focus:outline-none focus:border-orange focus:ring-2 focus:ring-orange/20 transition-all"
             />
           </div>
 
           <button
-            onClick={() => handleRunCheck(searchInput)}
+            type="submit"
             disabled={isQuerying}
-            className="px-6 py-2.5 bg-orange-btn hover:bg-orange-btn-hover text-white text-xs font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all shrink-0"
+            className="btn-orange h-12 px-8 rounded-2xl text-sm font-heading shrink-0 disabled:opacity-60"
           >
-            <Database className={`w-3.5 h-3.5 ${isQuerying ? 'animate-spin' : ''}`} />
-            <span>{isQuerying ? 'Querying Registries...' : 'Run instant check'}</span>
+            {isQuerying ? 'Searching...' : 'Search'}
           </button>
+        </form>
+
+        {/* One-line match / status message below input */}
+        <div className="text-xs sm:text-sm font-medium text-[#374151] pt-0.5">
+          {isQuerying
+            ? 'Querying PostgreSQL subscriber registry, dual segmentation, anomaly & PPO outputs...'
+            : selectedRecord
+            ? `Match found — displaying PostgreSQL ML intelligence for ${(selectedRecord.msisdn_hash || selectedRecord.imsi_hash).slice(0, 14)} (${selectedRecord.home_city || 'Angola'} • ${selectedRecord.device_make} ${selectedRecord.device_model}).`
+            : 'No matching subscriber found — try clearing or switching the Search By field.'}
         </div>
 
-        {/* Demo Customer Quick Pills */}
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-slate-100">
-          <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Demo Subscribers:</span>
-          {[
-            { label: 'Pedro Santos (S7: 760–820)', phone: '+244 923 000 104' },
-            { label: 'Matthew Silva (S3: 650–700)', phone: '+244 923 000 101' },
-            { label: 'Carlos Mateus (S5: 700–760)', phone: '+244 923 000 103' },
-            { label: 'Tomas Neto (S1: 560–620)', phone: '+244 923 000 102' },
-            { label: 'Isabel Fernandes (S8: 640–700)', phone: '+244 923 000 105' },
-            { label: 'Joaquim Baptista (S5: 380–480)', phone: '+244 923 000 106' },
-          ].map((cust) => (
-            <button
-              key={cust.phone}
-              onClick={() => {
-                setSearchInput(cust.phone);
-                handleRunCheck(cust.phone);
-              }}
-              className="px-2.5 py-1 rounded-lg text-xs font-medium bg-slate-100 hover:bg-peach text-slate-700 hover:text-orange-800 border border-slate-200 hover:border-orange-200 transition-all"
-            >
-              {cust.label}
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {/* 6 Real-Time Registry Query Tickers */}
-      <div className="bg-slate-50 p-4 rounded-2xl border-2 border-orange space-y-2">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-black text-ink uppercase tracking-wider">
-            Real-Time Data Layer (6 Sources)
-          </span>
-          <span className="text-[11px] font-mono text-slate-500">
-            {isQuerying ? `Connecting sources (${activeStepIndex}/6)...` : 'All 6 sources synced in real-time'}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 md:grid-cols-6 gap-2 pt-1">
-          {registrySteps.map((step, idx) => {
-            const isDone = activeStepIndex > idx;
-            const isCurrent = activeStepIndex === idx && isQuerying;
-
-            return (
-              <div
-                key={idx}
-                className={`p-2.5 rounded-xl border text-center transition-all ${isDone && step.found
-                  ? 'bg-white border-green-300 text-green-900 shadow-xs'
-                  : isDone && !step.found
-                    ? 'bg-white/70 border-slate-200 text-slate-400'
-                    : isCurrent
-                      ? 'bg-orange-50 border-orange-400 text-orange-800 ring-2 ring-orange-200 animate-pulse'
-                      : 'bg-white/50 border-slate-100 text-slate-300'
+        {/* Quick Picks from Real Postgres Results */}
+        {matches.length > 0 && (
+          <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-[#FFE7D1]">
+            <span className="text-[11px] font-bold text-[#374151] uppercase tracking-wider">
+              Quick Picks ({matches.length}):
+            </span>
+            {matches.slice(0, 6).map((sub) => {
+              const active = selectedRecord?.imsi_hash === sub.imsi_hash;
+              return (
+                <button
+                  key={sub.imsi_hash}
+                  type="button"
+                  onClick={() => handleSelectCandidate(sub)}
+                  className={`px-3 py-1 rounded-xl text-xs font-mono transition-all border cursor-pointer ${
+                    active
+                      ? 'bg-orange-soft text-orange-900 border-orange font-bold'
+                      : 'bg-[#FFF8F3] hover:bg-orange-soft/70 text-[#111827] border-[#FFD7B5]'
                   }`}
-              >
-                <div className="flex items-center justify-center gap-1.5 mb-1">
-                  {isDone && step.found ? (
-                    <CheckCircle2 className="w-3.5 h-3.5 text-green-600 shrink-0" />
-                  ) : isDone && !step.found ? (
-                    <XCircle className="w-3.5 h-3.5 text-slate-300 shrink-0" />
-                  ) : (
-                    <Database className="w-3.5 h-3.5 text-orange-400 shrink-0 animate-spin" />
-                  )}
-                  <span className="text-xs font-bold truncate">{step.name}</span>
-                </div>
-                <span className="text-[10px] font-mono block truncate text-slate-500">
-                  {isDone ? step.tag : 'Connecting...'}
-                </span>
-              </div>
-            );
-          })}
-        </div>
+                >
+                  {(sub.msisdn_hash || sub.imsi_hash).slice(0, 10)} &bull; {sub.layer1_segment || '—'} &bull;{' '}
+                  {sub.home_city || 'Angola'}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      {/* Real-Time Results Section */}
-      {evaluatedResult && customerProfile && !isQuerying && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start animate-in fade-in duration-300">
-          {/* Card 1: Score & Identity */}
-          <div className="bg-card rounded-2xl p-5 border border-orange-100 shadow-md flex flex-col items-center text-center space-y-3">
-            <div className="w-full text-left border-b pb-2">
-              <span className="text-[10px] font-bold text-orange uppercase tracking-wider block">Subscriber Match</span>
-              <h3 className="text-base font-black font-heading text-ink">{customerProfile.name}</h3>
-              <div className="flex items-center justify-between text-xs font-mono text-slate-500 mt-0.5">
-                <span>{customerProfile.phone}</span>
-                <span className="font-bold text-orange-700 bg-peach/70 px-2 py-0.5 rounded">
-                  Segment {customerProfile.segment}
+      {/* Error / Empty States */}
+      {error && (
+        <div className="bg-red-soft border border-red/25 text-red rounded-2xl p-4 text-sm flex items-center gap-3">
+          <AlertTriangle className="w-5 h-5 shrink-0" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {!isQuerying && !error && !selectedRecord && (
+        <div className="card-warm bg-[#FFFFFF] p-10 text-center space-y-2">
+          <Database className="w-8 h-8 text-orange mx-auto opacity-75" />
+          <p className="text-sm font-bold text-[#111827]">No matching subscribers found in PostgreSQL</p>
+          <p className="text-xs text-[#374151]">
+            Ensure `ref_subscriber` is seeded and try clearing the search filter.
+          </p>
+        </div>
+      )}
+
+      {/* Pattern 2: Vertical Fetch/Lookup Progress Sequence */}
+      {(isQuerying || selectedRecord) && (
+        <FetchProgressSequence
+          title={isQuerying ? 'Fetching subscriber details...' : 'PostgreSQL & ML Pipeline Verified'}
+          subtitle={
+            selectedRecord
+              ? `Retrieving subscriber registry, network KPIs, dual segments & RL policy for ${(selectedRecord.msisdn_hash || selectedRecord.imsi_hash).slice(0, 16)}`
+              : 'Querying Unitel Angola subscriber tables and trained ML artifacts...'
+          }
+          progressPct={progressPct}
+          isRunning={isQuerying}
+          steps={fetchSteps}
+        />
+      )}
+
+      {/* Results Section */}
+      {selectedRecord && !isQuerying && (
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5 items-start animate-page-enter">
+          {/* Card 1: ML Anomaly Score & Identity */}
+          <div className="card-warm p-6 bg-[#FFFFFF] border-l-4 border-l-orange flex flex-col items-center text-center space-y-4">
+            <div className="w-full text-left border-b border-[#FFE7D1] pb-3">
+              <span className="text-[10px] font-bold text-orange-btn uppercase tracking-wider block">
+                PostgreSQL Subscriber Record
+              </span>
+              <h3 className="text-sm font-bold font-mono text-[#111827] truncate mt-0.5">
+                {selectedRecord.msisdn_hash || selectedRecord.imsi_hash}
+              </h3>
+              <div className="flex items-center justify-between text-xs text-[#374151] mt-1">
+                <span>
+                  {selectedRecord.home_city || 'Angola'} &bull; {selectedRecord.device_make} {selectedRecord.device_model}
+                </span>
+                <span className="font-bold text-orange-900 bg-orange-soft px-2.5 py-0.5 rounded-full font-mono">
+                  {selectedRecord.layer1_segment || 'Unsegmented'}
                 </span>
               </div>
             </div>
 
-            <ScoreGauge score={evaluatedResult.score} bandLabel={evaluatedResult.scoreBand.label} size={200} />
+            <ScoreGauge score={anomalyScore} fraudFlag={fraudFlag} size={200} />
 
-            <div className="w-full pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-              <span className="text-slate-500">Data Coverage:</span>
-              <span className="font-bold text-green-700 bg-green-50 px-2 py-0.5 rounded border border-green-200">
-                {evaluatedResult.dataCoverageLabel} ({evaluatedResult.dataCoverageScore}%)
+            {detail?.thin_file_flag && (
+              <div className="w-full p-3 rounded-2xl bg-yellow-soft border border-yellow/40 text-[#111827] text-xs text-left flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-[#8F5C14] shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-bold block">Thin-File / Low-Confidence</span>
+                  <span className="text-[11px] text-[#374151]">{detail.thin_file_reasons.join('; ')}</span>
+                </div>
+              </div>
+            )}
+
+            <div className="w-full pt-3 border-t border-[#FFE7D1] flex items-center justify-between text-xs">
+              <span className="text-[#374151] flex items-center gap-1.5 font-semibold">
+                <Layers className="w-3.5 h-3.5 text-orange-btn" /> Layer 2 Pattern:
+              </span>
+              <span className="font-bold text-[#111827] bg-orange-soft px-2.5 py-0.5 rounded-full border border-orange-border font-mono">
+                {selectedRecord.layer2_segment || 'pending'}
               </span>
             </div>
           </div>
 
-          {/* Card 2: Approved Financing & Points Bars */}
-          <div className="bg-card rounded-2xl p-5 border border-orange-100 shadow-md space-y-4">
-            <div className="p-3 bg-gradient-to-r from-orange-50 to-amber-50 rounded-xl border border-orange-200">
+          {/* Card 2: PPO RL Decision & Network Telemetry */}
+          <div className="card-warm p-6 bg-[#FFFFFF] border-l-4 border-l-teal space-y-4">
+            <div className="p-4 bg-[#FFF8F3] rounded-2xl border border-[#FFD7B5]">
               <span className="text-[10px] uppercase font-bold text-orange-800 tracking-wider block">
-                Approved Credit Limit
+                RL Agent Recommendation ({rlLabel})
               </span>
-              <div className="flex items-baseline gap-2 mt-0.5">
-                <span className="text-2xl font-black font-mono text-ink">
-                  {formatKz(evaluatedResult.limitKz)}
-                </span>
-                <span className="text-xs text-slate-500">
-                  (~USD {Math.round(evaluatedResult.limitKz / 920)})
-                </span>
+              <div className="flex items-baseline gap-2 mt-1">
+                <span className="text-2xl font-bold font-mono text-[#111827]">{formatKz(rlLimit)}</span>
+                {rlTerm > 0 && (
+                  <span className="text-xs font-semibold text-[#374151]">{rlTerm}m EMI</span>
+                )}
               </div>
-              <span className="text-[11px] text-slate-600 block mt-1">
-                {evaluatedResult.limitCapApplied || 'Standard score-based financing limit.'}
+              <span className="text-xs text-[#374151] block mt-1">
+                Status: {selectedRecord.decision_status || 'PENDING'} &bull; Early Warning: {ewScore.toFixed(3)}
               </span>
             </div>
 
-            <div className="space-y-2">
-              <span className="text-xs font-black text-ink uppercase tracking-wider block">
-                Block Points ({Math.round(evaluatedResult.totalPoints)} / 100)
+            <div className="space-y-2.5 text-xs">
+              <span className="text-xs font-bold text-[#111827] uppercase tracking-wider flex items-center gap-1.5">
+                <Activity className="w-3.5 h-3.5 text-teal" /> Live Network &amp; Telecom Features
               </span>
 
-              {/* Personal Bar */}
-              <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-slate-600 font-medium">Personal (P)</span>
-                  <span className="font-mono font-bold text-ink">
-                    {Math.round(evaluatedResult.blockScores.P.earnedPoints)} / {evaluatedResult.blockScores.P.effectivePoints} pts
+              <div className="grid grid-cols-2 gap-2.5">
+                <div className="p-3 rounded-2xl bg-[#FFF8F3] border border-[#FFD7B5] border-l-4 border-l-teal">
+                  <span className="text-[10px] text-[#374151] font-semibold block">DL Throughput</span>
+                  <span className="font-mono font-bold text-sm text-[#111827]">
+                    {Number(selectedRecord.avg_throughput_dl_kbps ?? 0).toFixed(0)} kbps
                   </span>
                 </div>
-                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    className="h-full bg-slate-600 rounded-full"
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        (evaluatedResult.blockScores.P.earnedPoints / (evaluatedResult.blockScores.P.effectivePoints || 1)) * 100
-                      )}%`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              {/* Telecom Bar */}
-              <div>
-                <div className="flex justify-between text-xs mb-0.5">
-                  <span className="text-teal font-medium">Telecom (T)</span>
-                  <span className="font-mono font-bold text-ink">
-                    {Math.round(evaluatedResult.blockScores.T.earnedPoints)} / {evaluatedResult.blockScores.T.effectivePoints} pts
+                <div className="p-3 rounded-2xl bg-[#FFF8F3] border border-[#FFD7B5] border-l-4 border-l-orange">
+                  <span className="text-[10px] text-[#374151] font-semibold block">Retransmission</span>
+                  <span className="font-mono font-bold text-sm text-[#111827]">
+                    {Number(selectedRecord.avg_retrans_pct ?? 0).toFixed(2)}%
                   </span>
                 </div>
-                <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                  <div
-                    className="h-full bg-teal rounded-full"
-                    style={{
-                      width: `${Math.min(
-                        100,
-                        (evaluatedResult.blockScores.T.earnedPoints / (evaluatedResult.blockScores.T.effectivePoints || 1)) * 100
-                      )}%`,
-                    }}
-                  />
+                <div className="p-3 rounded-2xl bg-[#FFF8F3] border border-[#FFD7B5] border-l-4 border-l-green">
+                  <span className="text-[10px] text-[#374151] font-semibold block">VoLTE MOS</span>
+                  <span className="font-mono font-bold text-sm text-[#111827]">
+                    {Number(selectedRecord.avg_volte_mos ?? 0).toFixed(2)}
+                  </span>
+                </div>
+                <div className="p-3 rounded-2xl bg-[#FFF8F3] border border-[#FFD7B5] border-l-4 border-l-[#0369A1]">
+                  <span className="text-[10px] text-[#374151] font-semibold block">Topup Regularity</span>
+                  <span className="font-mono font-bold text-sm text-[#111827]">
+                    {(Number(selectedRecord.topup_regularity ?? 0) * 100).toFixed(0)}%
+                  </span>
                 </div>
               </div>
-
-              {/* Wallet Bar */}
-              {evaluatedResult.blockScores.W.effectivePoints > 0 && (
-                <div>
-                  <div className="flex justify-between text-xs mb-0.5">
-                    <span className="text-purple-700 font-medium">Wallet (W)</span>
-                    <span className="font-mono font-bold text-ink">
-                      {Math.round(evaluatedResult.blockScores.W.earnedPoints)} / {evaluatedResult.blockScores.W.effectivePoints} pts
-                    </span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-purple-600 rounded-full"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          (evaluatedResult.blockScores.W.earnedPoints / (evaluatedResult.blockScores.W.effectivePoints || 1)) * 100
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Bank Bar */}
-              {evaluatedResult.blockScores.B.effectivePoints > 0 && (
-                <div>
-                  <div className="flex justify-between text-xs mb-0.5">
-                    <span className="text-blue-700 font-medium">Bank (B)</span>
-                    <span className="font-mono font-bold text-ink">
-                      {Math.round(evaluatedResult.blockScores.B.earnedPoints)} / {evaluatedResult.blockScores.B.effectivePoints} pts
-                    </span>
-                  </div>
-                  <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-blue-700 rounded-full"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          (evaluatedResult.blockScores.B.earnedPoints / (evaluatedResult.blockScores.B.effectivePoints || 1)) * 100
-                        )}%`,
-                      }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              {/* Asset Bonus */}
-              {evaluatedResult.assetBonus > 0 && (
-                <div className="flex justify-between text-xs font-semibold text-green-700 pt-1">
-                  <span>Physical Asset Bonus (A)</span>
-                  <span className="font-mono font-bold">+{evaluatedResult.assetBonus} pts</span>
-                </div>
-              )}
             </div>
           </div>
 
-          {/* Card 3: Reasons & Action */}
-          <div className="bg-card rounded-2xl p-5 border border-orange-100 shadow-md space-y-4">
+          {/* Card 3: Autoencoder Explainability & Portfolio Link */}
+          <div className="card-warm p-6 bg-[#FFFFFF] border-l-4 border-l-[#0369A1] space-y-4">
             <div>
-              <span className="text-xs font-black text-ink uppercase tracking-wider block mb-2">
-                Evaluation Drivers
+              <span className="text-xs font-bold text-[#111827] uppercase tracking-wider flex items-center gap-1.5 mb-2.5">
+                <ShieldAlert className="w-3.5 h-3.5 text-orange-btn" /> Top Anomaly Contributors
               </span>
-              <div className="space-y-2">
-                {evaluatedResult.positiveReasons.slice(0, 3).map((r: string, idx: number) => (
-                  <div key={idx} className="flex items-start gap-2 p-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-700">
-                    <CheckCircle2 className="w-4 h-4 text-green-600 shrink-0 mt-0.5" />
-                    <span>{r}</span>
-                  </div>
-                ))}
-              </div>
+              {Array.isArray(anomalyReasons) && anomalyReasons.length > 0 ? (
+                <div className="space-y-2">
+                  {anomalyReasons.slice(0, 4).map((r: any, idx: number) => (
+                    <div
+                      key={idx}
+                      className="flex items-center justify-between p-2.5 rounded-2xl bg-[#FFF8F3] border border-[#FFD7B5] text-xs"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <span className="font-bold text-[#111827] block truncate">{r.label || r.feature}</span>
+                        <span className="text-[10px] font-mono text-[#374151]">
+                          val={typeof r.value === 'number' ? r.value.toFixed(2) : r.value} ({r.direction})
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-orange-btn shrink-0">
+                        {Number(r.contribution_pct ?? 0).toFixed(0)}%
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#374151] bg-[#FFF8F3] p-3.5 rounded-2xl border border-[#FFD7B5]">
+                  No anomaly attribution vector computed yet for this subscriber.
+                </p>
+              )}
             </div>
 
-            <div className="p-3 bg-teal-50/70 rounded-xl border border-teal-200 text-xs text-teal-900 space-y-1">
-              <span className="font-bold block">Verified Facts:</span>
-              <p className="text-[11px] text-teal-800">{customerProfile.keyFacts}</p>
-            </div>
-
-            <button
-              onClick={() => {
-                const port = typeof window !== 'undefined' ? window.location.port : '';
-                if (port === '5174') {
-                  navigate('/approver/queue');
-                } else {
-                  navigate('/applicant/new');
-                }
-              }}
-              className="w-full py-2.5 bg-orange-btn hover:bg-orange-btn-hover text-white text-xs font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all"
-            >
-              <span>View Approvals Queue</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            {role === 'front_desk' ? (
+              <button
+                onClick={() => navigate('/front-desk/apply')}
+                className="btn-orange w-full py-3 text-xs font-heading"
+              >
+                <span>Start Equipment Application</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                onClick={() => navigate(`/approver/portfolio?imsi=${encodeURIComponent(selectedRecord.imsi_hash)}`)}
+                className="btn-orange w-full py-3 text-xs font-heading"
+              >
+                <span>Open in Customer Portfolio</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       )}

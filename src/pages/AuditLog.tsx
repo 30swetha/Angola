@@ -3,16 +3,17 @@ import { COPY } from '../copy/en';
 import { AuditLogEntry, LoanApplication } from '../types';
 import { getStoredAuditLogs, getStoredApplications } from '../lib/loans';
 import { useSyncDatabase } from '../lib/syncClient';
+import { PageHeader } from '../components/PageHeader';
+import { SpotEmptyState } from '../components/Illustrations';
 import {
   History,
   Search,
   ShieldCheck,
-  User,
-  Eye,
   FileCode,
   X,
 } from 'lucide-react';
 import { Modal } from '../components/Modal';
+import { getRoleBadgeStyle, getRoleLabel, inferAuditActorRole } from '../lib/roleStyles';
 
 export const AuditLog: React.FC = () => {
   const [logs, setLogs] = useState<AuditLogEntry[]>([]);
@@ -50,6 +51,15 @@ export const AuditLog: React.FC = () => {
     return String(entityId);
   };
 
+  const formatActorName = (rawActor?: string) => {
+    const base = (rawActor || '').trim();
+    if (!base) return 'System / Batch';
+    return base
+      .replace(/Applicant Desk/gi, 'Front Desk')
+      .replace(/\(Applicant\)/gi, '(Front Desk)')
+      .replace(/^Applicant\s*/i, 'Front Desk ');
+  };
+
   const filtered = logs.filter((log) => {
     if (!log) return false;
     const q = search.toLowerCase();
@@ -65,37 +75,72 @@ export const AuditLog: React.FC = () => {
     return matchesSearch && matchesEntity;
   });
 
-  return (
-    <div className="space-y-6 w-full min-w-0 max-w-full">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-navy">{COPY.nav.auditLog}</h1>
-        <p className="text-sm text-slate-500 mt-0.5">
-          Immutable audit trail capturing every evaluation, weight version, parameter input, and approval decision.
-        </p>
-      </div>
+  // Group timeline entries by formatted calendar date
+  const groupedTimeline = useMemo(() => {
+    const groups = new Map<string, AuditLogEntry[]>();
+    for (const entry of filtered) {
+      const rawDate = entry.at || (entry as any).timestamp;
+      const d = rawDate ? new Date(rawDate) : new Date();
+      const dateKey = Number.isNaN(d.getTime())
+        ? 'Recent Events'
+        : d.toLocaleDateString(undefined, { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+      const list = groups.get(dateKey) || [];
+      list.push(entry);
+      groups.set(dateKey, list);
+    }
+    return Array.from(groups.entries());
+  }, [filtered]);
 
-      {/* Compliance Guarantee Banner */}
-      <div className="p-4 rounded-xl bg-orange-soft border-2 border-orange text-navy flex items-start gap-3 shadow-xs">
-        <ShieldCheck className="w-5 h-5 text-orange shrink-0 mt-0.5" />
+  const getEventStyle = (entry: AuditLogEntry) => {
+    const actionStr = String(entry.action || '').toLowerCase();
+    const entityStr = String(entry.entity || '').toLowerCase();
+    if (actionStr.includes('approve')) {
+      return { dot: '#15803D', badgeText: 'Approved', badgeBg: 'bg-green-soft text-green border-green/25' };
+    }
+    if (actionStr.includes('reject') || actionStr.includes('decline')) {
+      return { dot: '#DC2626', badgeText: 'Declined', badgeBg: 'bg-red-soft text-red border-red/25' };
+    }
+    if (entityStr.includes('config') || actionStr.includes('scoring') || actionStr.includes('weight')) {
+      return { dot: '#0369A1', badgeText: 'Config', badgeBg: 'bg-[#EEF3F8] text-[#0369A1] border-[#C9D6E6]' };
+    }
+    if (entityStr.includes('evaluation') || actionStr.includes('score')) {
+      return { dot: '#0369A1', badgeText: 'Evaluation', badgeBg: 'bg-teal-soft text-teal border-teal/25' };
+    }
+    return { dot: '#F97316', badgeText: 'Activity', badgeBg: 'bg-orange-soft text-orange-900 border-orange-border' };
+  };
+
+  return (
+    <div className="space-y-6 w-full min-w-0 max-w-full pb-10">
+      <PageHeader
+        title={COPY.nav.auditLog}
+        helperText="Immutable chronological timeline capturing every evaluation, weight update, and approval decision."
+        icon={History}
+        badgeText={`${filtered.length} Events`}
+      />
+
+      {/* Compliance Banner */}
+      <div className="card-warm p-4 bg-[#FFF8F3] border border-[#FFD7B5] text-[#111827] flex items-start gap-3">
+        <div className="w-9 h-9 rounded-xl bg-orange-soft border border-orange-border flex items-center justify-center text-orange-btn shrink-0">
+          <ShieldCheck className="w-5 h-5" />
+        </div>
         <div className="text-xs space-y-1">
-          <span className="font-bold text-navy uppercase tracking-wider block">
-            Regulatory Compliance & Immutability Guarantee
+          <span className="font-bold text-[#111827] uppercase tracking-wider block">
+            Regulatory Compliance &amp; Immutability Guarantee
           </span>
-          <p className="text-slate-600 leading-relaxed font-sans">
-            Protected by PostgreSQL triggers and Row Level Security (RLS). Every state transition (evaluation draft &rarr; score calculation &rarr; equipment financing &rarr; approver decision) is recorded in an append-only ledger. Updates and deletions are structurally blocked.
+          <p className="text-[#374151] leading-relaxed">
+            Every state transition (evaluation &rarr; equipment financing &rarr; committee decision &rarr; configuration change) is appended chronologically with full JSON payload inspection.
           </p>
         </div>
       </div>
 
-      {/* Search and Filters */}
-      <div className="card-warm p-4 bg-white border-2 border-orange flex flex-wrap items-center justify-between gap-4">
+      {/* Search & Filters */}
+      <div className="card-warm p-4 bg-[#FFFFFF] flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
           <div className="relative flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#4B5563] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
-              placeholder="Search by actor, action (e.g. approve), or ID..."
+              placeholder="Search by actor, action, or ID..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               className="input-base pl-9 text-xs"
@@ -105,170 +150,192 @@ export const AuditLog: React.FC = () => {
           <select
             value={entityFilter}
             onChange={(e) => setEntityFilter(e.target.value)}
-            className="input-base text-xs max-w-[180px]"
+            className="input-base text-xs max-w-[190px]"
           >
             <option value="all">All Entities</option>
             <option value="evaluations">Evaluations</option>
             <option value="loan_applications">Loan Applications</option>
             <option value="approvals">Approvals</option>
+            <option value="scoring_config">Scoring Config</option>
           </select>
         </div>
 
-        <div className="text-xs text-slate-500 font-mono font-bold">
-          Showing {filtered.length} of {logs.length} audit trail records
+        <div className="text-xs text-[#374151] font-mono font-bold">
+          Showing {filtered.length} of {logs.length} audit events
         </div>
       </div>
 
-      {/* Audit Log Table */}
-      <div className="card-warm bg-white border-2 border-orange overflow-hidden shadow-xs w-full">
-        <div className="overflow-x-auto w-full">
-          <table className="min-w-full divide-y divide-slate-200 text-xs min-w-[700px]">
-            <thead className="bg-[#FAF8F5] text-navy font-bold border-b border-orange-border/70">
-              <tr>
-                <th className="py-3 px-4 text-left">Timestamp</th>
-                <th className="py-3 px-4 text-left">Actor</th>
-                <th className="py-3 px-3 text-left">Action</th>
-                <th className="py-3 px-3 text-left">Entity</th>
-                <th className="py-3 px-4 text-left">Entity ID</th>
-                <th className="py-3 px-4 text-left">Details Payload</th>
-                <th className="py-3 px-3 text-center">Inspect</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-border">
-              {filtered.length === 0 ? (
-                <tr>
-                  <td colSpan={7} className="py-12 text-center text-slate-400">
-                    <History className="w-8 h-8 mx-auto mb-2 opacity-40" />
-                    <span>No audit log records found.</span>
-                  </td>
-                </tr>
-              ) : (
-                filtered.map((entry) => {
-                  const actionStr = String(entry.action || '').toLowerCase();
-                  let actionBadge = 'bg-slate-100 text-slate-700';
-                  if (actionStr.includes('create')) actionBadge = 'bg-blue-100 text-blue-800';
-                  if (actionStr.includes('submit')) actionBadge = 'bg-purple-100 text-purple-800';
-                  if (actionStr.includes('approve')) actionBadge = 'bg-emerald-100 text-emerald-800';
-                  if (actionStr.includes('reject')) actionBadge = 'bg-red-100 text-red-800';
-                  if (actionStr.includes('chat')) actionBadge = 'bg-orange-100 text-orange-800';
-
-                  const rawDate = entry.at || (entry as any).timestamp;
-                  const dateStr = rawDate ? new Date(rawDate).toLocaleString() : new Date().toLocaleString();
-                  const rawEntityId = entry.entity_id || (entry as any).application_id;
-
-                  return (
-                    <tr
-                      key={entry.id}
-                      className="hover:bg-slate-50/70 transition-colors cursor-pointer"
-                      onClick={() => setInspectEntry(entry)}
-                    >
-                      {/* Timestamp */}
-                      <td className="py-3 px-4 whitespace-nowrap text-slate-500 font-mono text-[11px]">
-                        {dateStr}
-                      </td>
-
-                      {/* Actor */}
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="flex items-center gap-1.5 font-bold text-navy">
-                          <User className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                          <span>{entry.actor_name || entry.actor || 'System / Batch'}</span>
-                        </div>
-                      </td>
-
-                      {/* Action */}
-                      <td className="py-3 px-3 whitespace-nowrap">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono uppercase ${actionBadge}`}>
-                          {entry.action || 'system_event'}
-                        </span>
-                      </td>
-
-                      {/* Entity */}
-                      <td className="py-3 px-3 whitespace-nowrap text-slate-600 font-mono text-[11px]">
-                        {entry.entity || 'chatbot'}
-                      </td>
-
-                      {/* Entity ID */}
-                      <td className="py-3 px-4 whitespace-nowrap font-mono font-bold text-slate-800">
-                        {formatEntityId(entry.entity || 'chatbot', rawEntityId)}
-                      </td>
-
-                      {/* Details Payload Preview */}
-                      <td className="py-3 px-4 text-slate-500 font-mono text-[10px] max-w-xs truncate">
-                        {typeof entry.details === 'object' ? JSON.stringify(entry.details) : String(entry.details || '')}
-                      </td>
-
-                      {/* Inspect */}
-                      <td className="py-3 px-3 whitespace-nowrap text-center">
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInspectEntry(entry);
-                          }}
-                          className="p-1 rounded text-slate-400 hover:text-navy hover:bg-slate-100"
-                        >
-                          <Eye className="w-4 h-4" />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+      {/* Vertical Grouped Timeline Card */}
+      <div className="card-warm bg-[#FFFFFF] p-5 sm:p-7 space-y-6">
+        {/* Category Color Legend */}
+        <div className="flex flex-wrap items-center gap-5 pb-4 border-b border-[#FFE7D1] text-xs font-semibold text-[#111827]">
+          <span className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-orange" /> Application / Activity
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-teal" /> Evaluation
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-green" /> Approval
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-[#0369A1]" /> Config
+          </span>
+          <span className="flex items-center gap-2">
+            <span className="w-2.5 h-2.5 rounded-full bg-red" /> Declined
+          </span>
         </div>
+
+        {groupedTimeline.length === 0 ? (
+          <div className="py-10 text-center space-y-2">
+            <SpotEmptyState />
+            <div className="font-bold text-sm text-[#111827]">No audit log events recorded</div>
+            <p className="text-xs text-[#374151]">Actions across evaluations, applications, and admin settings appear here chronologically.</p>
+          </div>
+        ) : (
+          <div className="space-y-8">
+            {groupedTimeline.map(([dateLabel, items]) => (
+              <div key={dateLabel} className="space-y-3">
+                {/* Date Section Header */}
+                <div className="flex items-center gap-3 pb-1 border-b border-[#F2E6DA]">
+                  <span className="text-xs font-bold uppercase tracking-wider text-teal font-heading">
+                    {dateLabel}
+                  </span>
+                  <span className="text-[11px] font-mono font-semibold text-[#4B5563]">
+                    ({items.length} event{items.length > 1 ? 's' : ''})
+                  </span>
+                </div>
+
+                {/* Timeline Rows */}
+                <div className="space-y-0">
+                  {items.map((entry, idx) => {
+                    const style = getEventStyle(entry);
+                    const rawDate = entry.at || (entry as any).timestamp;
+                    const d = rawDate ? new Date(rawDate) : new Date();
+                    const timeStr = Number.isNaN(d.getTime())
+                      ? '—'
+                      : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+                    const rawEntityId = entry.entity_id || (entry as any).application_id;
+                    const isLast = idx === items.length - 1;
+
+                    return (
+                      <div
+                        key={entry.id}
+                        onClick={() => setInspectEntry(entry)}
+                        className="group flex items-stretch gap-3 sm:gap-5 px-2 py-2.5 rounded-2xl hover:bg-[#FFF8F3] transition-colors cursor-pointer"
+                      >
+                        {/* Left Timestamp */}
+                        <div className="w-20 sm:w-24 shrink-0 pt-0.5 font-mono text-xs font-bold text-[#111827]">
+                          {timeStr}
+                        </div>
+
+                        {/* Vertical Connector Line & Colored Status Dot */}
+                        <div className="flex flex-col items-center shrink-0 w-4">
+                          <span
+                            className="w-3 h-3 rounded-full mt-1 shrink-0 ring-4 ring-[#FFFFFF] group-hover:ring-[#FFF8F3] transition-all"
+                            style={{ backgroundColor: style.dot }}
+                          />
+                          {!isLast && (
+                            <span
+                              className="w-0.5 flex-1 mt-1 rounded-full opacity-55"
+                              style={{ backgroundColor: style.dot }}
+                            />
+                          )}
+                        </div>
+
+                        {/* Right Event Description + Status Pill */}
+                        <div className="flex-1 min-w-0 flex flex-wrap items-start justify-between gap-2 pb-1">
+                          <div className="min-w-0 space-y-0.5">
+                            <div className="text-xs sm:text-sm font-bold text-[#111827] truncate">
+                              {entry.action || 'system_event'} &bull;{' '}
+                              <span className="font-mono text-orange-btn">
+                                {formatEntityId(entry.entity || 'chatbot', rawEntityId)}
+                              </span>
+                            </div>
+                            <div className="text-xs text-[#374151] font-medium flex flex-wrap items-center gap-1.5">
+                              <span>
+                                Actor: <strong className="text-[#111827]">{formatActorName(entry.actor_name || entry.actor)}</strong>
+                              </span>
+                              {(() => {
+                                const actorRole = inferAuditActorRole(entry.actor_name || entry.actor, (entry as any).role);
+                                if (!actorRole) return null;
+                                return (
+                                  <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${getRoleBadgeStyle(actorRole).pill}`}>
+                                    {getRoleLabel(actorRole)}
+                                  </span>
+                                );
+                              })()}
+                              <span>
+                                &bull; Entity: <span className="font-mono">{entry.entity || 'system'}</span>
+                              </span>
+                            </div>
+                          </div>
+
+                          <span className={`shrink-0 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${style.badgeBg}`}>
+                            {style.badgeText}
+                          </span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Inspection Modal */}
       <Modal
         isOpen={!!inspectEntry}
         onClose={() => setInspectEntry(null)}
-        className="bg-white rounded-2xl max-w-2xl md:max-w-3xl w-full shadow-2xl border-2 border-orange/40 p-6 sm:p-7 space-y-4 animate-in zoom-in-95 duration-150"
+        className="bg-[#FFFFFF] rounded-3xl max-w-2xl md:max-w-3xl w-full shadow-2xl border border-[#FFD7B5] p-6 sm:p-7 space-y-4 animate-in zoom-in-95 duration-150"
       >
         {inspectEntry && (
           <div>
-            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+            <div className="flex items-start justify-between border-b border-[#FFE7D1] pb-3">
               <div>
                 <span className="text-xs font-mono font-bold text-orange uppercase tracking-wider">
                   Audit Record #{inspectEntry.id}
                 </span>
-                <h3 className="text-base font-bold text-navy mt-0.5">
+                <h3 className="text-base font-bold text-[#111827] mt-0.5">
                   Action: {inspectEntry.action}
                 </h3>
               </div>
               <button
                 onClick={() => setInspectEntry(null)}
-                className="p-1 rounded text-slate-400 hover:text-navy"
+                className="p-1.5 rounded-xl text-[#4B5563] hover:text-[#111827] hover:bg-[#FFF8F3]"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs">
-              <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
+            <div className="space-y-3 text-xs pt-3">
+              <div className="p-3.5 rounded-2xl bg-[#FFF8F3] border border-[#FFD7B5] space-y-1.5">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Timestamp:</span>
-                  <span className="font-mono text-slate-700">
+                  <span className="text-[#374151]">Timestamp:</span>
+                  <span className="font-mono text-[#111827] font-semibold">
                     {new Date(inspectEntry.at || (inspectEntry as any).timestamp || Date.now()).toISOString()}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Actor:</span>
-                  <span className="font-bold text-navy">{inspectEntry.actor_name || inspectEntry.actor || 'System'}</span>
+                  <span className="text-[#374151]">Actor:</span>
+                  <span className="font-bold text-[#111827]">{inspectEntry.actor_name || inspectEntry.actor || 'System'}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Entity / ID:</span>
-                  <span className="font-mono text-slate-700">
+                  <span className="text-[#374151]">Entity / ID:</span>
+                  <span className="font-mono text-[#111827] font-semibold">
                     {inspectEntry.entity || 'chatbot'} / {formatEntityId(inspectEntry.entity || 'chatbot', inspectEntry.entity_id || (inspectEntry as any).application_id)}
                   </span>
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <span className="font-semibold text-slate-700 flex items-center gap-1.5">
-                  <FileCode className="w-3.5 h-3.5 text-navy" />
+              <div className="space-y-1.5">
+                <span className="font-bold text-[#111827] flex items-center gap-1.5">
+                  <FileCode className="w-3.5 h-3.5 text-orange-btn" />
                   Structured Details Payload:
                 </span>
-                <pre className="p-3 rounded-lg bg-slate-900 text-emerald-400 font-mono text-[11px] overflow-x-auto max-h-56 leading-relaxed">
+                <pre className="p-3.5 rounded-2xl bg-[#18202B] text-[#E6F4EE] font-mono text-[11px] overflow-x-auto max-h-56 leading-relaxed">
                   {typeof inspectEntry.details === 'object'
                     ? JSON.stringify(inspectEntry.details, null, 2)
                     : String(inspectEntry.details || 'No additional details recorded')}
@@ -276,10 +343,10 @@ export const AuditLog: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex justify-end pt-3 border-t border-slate-100">
+            <div className="flex justify-end pt-3 border-t border-[#FFE7D1]">
               <button
                 onClick={() => setInspectEntry(null)}
-                className="btn-outline text-xs py-1.5 px-4"
+                className="btn-outline text-xs py-2 px-5"
               >
                 Close Audit Inspection
               </button>

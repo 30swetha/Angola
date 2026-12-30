@@ -1,8 +1,10 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { NotificationRecord } from '../types';
-import { getStoredNotifications, addNotification } from '../lib/loans';
+import { getStoredApplications, getStoredNotifications, addNotification } from '../lib/loans';
 import { useSyncDatabase } from '../lib/syncClient';
-import { dispatchTransactionalEmail, generateLoanEmailHtml } from '../lib/supabaseSync';
+import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../lib/authClient';
+import { dispatchTransactionalEmail, generateLoanEmailHtml } from '../lib/emailService';
 import { PageHeader } from '../components/PageHeader';
 import { Modal } from '../components/Modal';
 import {
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react';
 
 export const Notifications: React.FC = () => {
+  const { role, currentUser } = useAuth();
   const [notifications, setNotifications] = useState<NotificationRecord[]>([]);
   const [search, setSearch] = useState<string>('');
   const [kindFilter, setKindFilter] = useState<string>('all');
@@ -39,13 +42,53 @@ export const Notifications: React.FC = () => {
   const [isPreviewModalOpen, setIsPreviewModalOpen] = useState<boolean>(false);
   const [activePreviewTemplate, setActivePreviewTemplate] = useState<'submission_notice' | 'approval_notice' | 'rejection_notice'>('approval_notice');
 
-  const refreshNotifs = () => {
-    setNotifications(getStoredNotifications());
-  };
+  const refreshNotifs = useCallback(async () => {
+    const myId = currentUser?.user_id || currentUser?.id;
+    let list = getStoredNotifications();
+
+    try {
+      const res = await fetch('/api/ml/notifications', {
+        headers: { ...getAuthHeaders() },
+      });
+      if (res.ok) {
+        const serverList = await res.json();
+        if (Array.isArray(serverList)) {
+          const map = new Map<string, NotificationRecord>();
+          for (const item of serverList) {
+            if (item?.id) map.set(item.id, item);
+          }
+          for (const item of list) {
+            if (item?.id && !map.has(item.id)) map.set(item.id, item);
+          }
+          list = Array.from(map.values());
+        }
+      }
+    } catch {
+      // fall back cleanly to local cache
+    }
+
+    if (role === 'front_desk') {
+      const ownApps = getStoredApplications().filter((a: any) => {
+        const owner = a.submitted_by_user_id || a.submitted_by;
+        return (
+          (myId && owner === myId) ||
+          Boolean(currentUser?.username && a.submitted_by_username === currentUser.username)
+        );
+      });
+      const ownAppIds = new Set(ownApps.map((a) => a.id));
+      list = list.filter((n: any) => {
+        if (myId && n.created_by_user_id === myId) return true;
+        if (n.application_id && ownAppIds.has(n.application_id)) return true;
+        return false;
+      });
+    }
+
+    setNotifications(list);
+  }, [role, currentUser]);
 
   useEffect(() => {
     refreshNotifs();
-  }, []);
+  }, [refreshNotifs]);
 
   useSyncDatabase(() => {
     refreshNotifs();
@@ -91,25 +134,25 @@ export const Notifications: React.FC = () => {
       ? 'Your application is approved'
       : isRejection
         ? 'Application update'
-        : 'New loan application: Matthew Silva';
+        : 'New loan application submitted';
 
     const emailHtml = generateLoanEmailHtml({
       kind: testTemplateKind,
-      customerName: 'Matthew Silva',
-      applicationId: 'app-matthew-101',
+      customerName: 'Sample Subscriber (S3)',
+      applicationId: 'app-sample-001',
       segment: 'S3 Smartphone Wallet',
       equipmentName: 'Samsung Galaxy A15 4G (128GB)',
       priceKz: 85000,
       monthlyEmiKz: 14167,
       termMonths: 6,
-      score: 685,
-      scoreBand: 'Acceptable',
+      score: 0.14,
+      scoreBand: 'STANDARD_EMI',
       autoSummary:
-        'Matthew Silva applied for equipment financing (S3).\nAssessed proxy score: 685/900 (Acceptable Band).\nSelected device: Samsung Galaxy A15 4G for 85,000 Kz.\nPayment plan: 6 months at 14,167 Kz/mo (Affordability: 11.8%).',
+        'Subscriber applied for equipment financing (S3).\nML Anomaly Risk: 0.140 • RL Tier: STANDARD_EMI.\nSelected device: Samsung Galaxy A15 4G for 85,000 Kz.\nPayment plan: 6 months at 14,167 Kz/mo (Affordability: 11.8%).',
       reason: isRejection
         ? 'Telecom tenure below 6-month threshold for requested credit limit tier.'
         : undefined,
-      actorName: isApproval || isRejection ? 'Dra. Maria Mendes (Approver)' : 'Tomas Silva (Applicant)',
+      actorName: isApproval || isRejection ? 'Senior Approver' : 'Store Agent',
     });
 
     const res = await dispatchTransactionalEmail({
@@ -117,14 +160,14 @@ export const Notifications: React.FC = () => {
       subject: sampleSubject,
       html: emailHtml,
       kind: testTemplateKind,
-      applicationId: 'app-matthew-101',
+      applicationId: 'app-sample-001',
     });
 
     const isLive = res.success && res.mode === 'live_brevo';
 
     const newRecord: NotificationRecord = {
       id: `notif-${Date.now()}`,
-      application_id: 'app-matthew-101',
+      application_id: 'app-sample-001',
       to_email: testEmailTo,
       kind: testTemplateKind,
       subject: sampleSubject,
@@ -155,25 +198,25 @@ export const Notifications: React.FC = () => {
   const samplePreviewHtml = useMemo(() => {
     return generateLoanEmailHtml({
       kind: activePreviewTemplate,
-      customerName: 'Matthew Silva',
-      applicationId: 'app-matthew-101',
+      customerName: 'Sample Subscriber (S3)',
+      applicationId: 'app-sample-001',
       segment: 'S3 Smartphone Wallet',
       equipmentName: 'Samsung Galaxy A15 4G (128GB)',
       priceKz: 85000,
       monthlyEmiKz: 14167,
       termMonths: 6,
-      score: 685,
-      scoreBand: 'Acceptable',
+      score: 0.14,
+      scoreBand: 'STANDARD_EMI',
       autoSummary:
-        'Matthew Silva applied for equipment financing (S3).\nAssessed proxy score: 685/900 (Acceptable Band).\nSelected device: Samsung Galaxy A15 4G for 85,000 Kz.\nPayment plan: 6 months at 14,167 Kz/mo (Affordability: 11.8%).',
+        'Subscriber applied for equipment financing (S3).\nML Anomaly Risk: 0.140 • RL Tier: STANDARD_EMI.\nSelected device: Samsung Galaxy A15 4G for 85,000 Kz.\nPayment plan: 6 months at 14,167 Kz/mo (Affordability: 11.8%).',
       reason:
         activePreviewTemplate === 'rejection_notice'
           ? 'Telecom tenure below 6-month threshold for requested credit limit tier.'
           : undefined,
       actorName:
         activePreviewTemplate === 'submission_notice'
-          ? 'Tomas Silva (Applicant)'
-          : 'Dra. Maria Mendes (Approver)',
+          ? 'Store Agent'
+          : 'Senior Approver',
     });
   }, [activePreviewTemplate]);
 
@@ -187,11 +230,11 @@ export const Notifications: React.FC = () => {
       />
 
       {/* Top Filter & Actions Bar */}
-      <div className="bg-white rounded-xl p-3 shadow-xs border-2 border-orange flex flex-wrap items-center justify-between gap-3 w-full">
+      <div className="bg-white rounded-xl p-3 shadow-xs border border-[#FFD7B5] flex flex-wrap items-center justify-between gap-3 w-full">
         {/* Search & Filter */}
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="relative w-64 sm:w-72">
-            <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#4B5563] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Search recipient, subject..."
@@ -256,7 +299,7 @@ export const Notifications: React.FC = () => {
       </div>
 
       {/* Notifications Table Card */}
-      <div className="bg-white rounded-xl border-2 border-orange shadow-xs overflow-hidden w-full">
+      <div className="bg-white rounded-xl border border-[#FFD7B5] shadow-xs overflow-hidden w-full">
         <div className="overflow-x-auto w-full">
           <table className="w-full text-xs divide-y divide-slate-100 min-w-[650px]">
             <thead className="bg-cream/60 text-ink font-bold">
@@ -272,7 +315,7 @@ export const Notifications: React.FC = () => {
             <tbody className="divide-y divide-slate-100">
               {pagedNotifications.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-slate-400">
+                  <td colSpan={6} className="py-10 text-center text-[#4B5563]">
                     <Bell className="w-6 h-6 mx-auto mb-1.5 opacity-40 text-orange" />
                     <span>No notifications matching current filters.</span>
                   </td>
@@ -328,7 +371,7 @@ export const Notifications: React.FC = () => {
                         </span>
                       </td>
 
-                      <td className="py-2.5 px-4 whitespace-nowrap font-mono text-[11px] text-slate-500">
+                      <td className="py-2.5 px-4 whitespace-nowrap font-mono text-[11px] text-[#374151]">
                         {notif.created_at ? new Date(notif.created_at).toLocaleString() : new Date().toLocaleString()}
                       </td>
 
@@ -339,7 +382,7 @@ export const Notifications: React.FC = () => {
                             e.stopPropagation();
                             setInspectNotif(notif);
                           }}
-                          className="p-1 rounded text-slate-400 hover:text-orange hover:bg-cream transition-colors"
+                          className="p-1 rounded text-[#4B5563] hover:text-orange hover:bg-cream transition-colors"
                           title="Inspect email"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -354,7 +397,7 @@ export const Notifications: React.FC = () => {
         </div>
 
         {/* Paging Footer (Zero page scroll) */}
-        <div className="p-2.5 bg-cream/40 border-t border-peach/30 flex items-center justify-between text-xs text-slate-500">
+        <div className="p-2.5 bg-cream/40 border-t border-peach/30 flex items-center justify-between text-xs text-[#374151]">
           <span className="font-mono text-[11px]">
             Showing {(currentPage - 1) * pageSize + 1}–{Math.min(currentPage * pageSize, filtered.length)} of {filtered.length} notifications
           </span>
@@ -393,7 +436,7 @@ export const Notifications: React.FC = () => {
       <Modal
         isOpen={isTestModalOpen}
         onClose={() => setIsTestModalOpen(false)}
-        className="bg-white rounded-2xl max-w-xl w-full p-6 border-2 border-orange/40 shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-xl w-full p-6 border border-[#FFD7B5] shadow-2xl space-y-4 animate-in zoom-in-95 duration-150"
       >
         <div className="flex items-center justify-between border-b border-peach/30 pb-3">
           <div className="flex items-center gap-2">
@@ -402,13 +445,13 @@ export const Notifications: React.FC = () => {
             </div>
             <div>
               <h3 className="text-sm font-extrabold text-ink">Send Sample Email</h3>
-              <p className="text-[10px] text-slate-500">Delivered via Brevo REST API over HTTPS</p>
+              <p className="text-[10px] text-[#374151]">Delivered via Brevo REST API over HTTPS</p>
             </div>
           </div>
           <button
             type="button"
             onClick={() => setIsTestModalOpen(false)}
-            className="p-1 rounded-lg text-slate-400 hover:text-ink hover:bg-cream"
+            className="p-1 rounded-lg text-[#4B5563] hover:text-ink hover:bg-cream"
           >
             <X className="w-4 h-4" />
           </button>
@@ -436,7 +479,7 @@ export const Notifications: React.FC = () => {
               className="input-base text-xs font-semibold w-full"
               required
             />
-            <span className="text-[10px] text-slate-400 mt-1 block">
+            <span className="text-[10px] text-[#4B5563] mt-1 block">
               Delivers directly to your inbox via authenticated Brevo gateway.
             </span>
           </div>
@@ -466,7 +509,7 @@ export const Notifications: React.FC = () => {
                     />
                     <span className="font-bold text-ink text-xs">{tpl.label}</span>
                   </div>
-                  <span className="text-[10px] text-slate-400">{tpl.desc}</span>
+                  <span className="text-[10px] text-[#4B5563]">{tpl.desc}</span>
                 </label>
               ))}
             </div>
@@ -498,7 +541,7 @@ export const Notifications: React.FC = () => {
       <Modal
         isOpen={isPreviewModalOpen}
         onClose={() => setIsPreviewModalOpen(false)}
-        className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border-2 border-orange/40 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border border-[#FFD7B5] animate-in zoom-in-95 duration-150"
       >
         <div className="flex flex-col h-full w-full">
           {/* Header */}
@@ -512,7 +555,7 @@ export const Notifications: React.FC = () => {
             <button
               type="button"
               onClick={() => setIsPreviewModalOpen(false)}
-              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-ink-light"
+              className="p-1 rounded-lg text-[#4B5563] hover:text-white hover:bg-ink-light"
             >
               <X className="w-4 h-4" />
             </button>
@@ -540,7 +583,7 @@ export const Notifications: React.FC = () => {
           </div>
 
           {/* Rendered Email Frame */}
-          <div className="flex-1 overflow-y-auto p-4 bg-[#FAF8F5] flex justify-center">
+          <div className="flex-1 overflow-y-auto p-4 bg-[#FFF8F3] flex justify-center">
             <div className="w-full max-w-[560px] bg-white rounded-xl shadow-xs overflow-hidden border border-peach/40">
               <iframe
                 title="Template Preview"
@@ -553,7 +596,7 @@ export const Notifications: React.FC = () => {
 
           {/* Modal Footer */}
           <div className="p-3 bg-white border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-500 text-[11px]">
+            <span className="text-[#374151] text-[11px]">
               Matches Section 10: Orange header bar, white body, summary table, 1 main button.
             </span>
             <button
@@ -578,7 +621,7 @@ export const Notifications: React.FC = () => {
       <Modal
         isOpen={!!inspectNotif}
         onClose={() => setInspectNotif(null)}
-        className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border-2 border-orange/40 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-hidden flex flex-col shadow-2xl border border-[#FFD7B5] animate-in zoom-in-95 duration-150"
       >
         {inspectNotif && (
           <div className="flex flex-col h-full w-full">
@@ -595,7 +638,7 @@ export const Notifications: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setInspectNotif(null)}
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-ink-light shrink-0"
+                className="p-1 rounded-lg text-[#4B5563] hover:text-white hover:bg-ink-light shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -631,7 +674,7 @@ export const Notifications: React.FC = () => {
             </div>
 
             {/* Body */}
-            <div className="flex-1 overflow-y-auto p-4 bg-[#FAF8F5]">
+            <div className="flex-1 overflow-y-auto p-4 bg-[#FFF8F3]">
               {previewMode === 'html' && inspectNotif.html_body ? (
                 <div className="w-full max-w-[560px] mx-auto bg-white rounded-xl shadow-xs overflow-hidden border border-peach/40">
                   <iframe

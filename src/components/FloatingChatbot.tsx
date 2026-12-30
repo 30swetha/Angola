@@ -198,9 +198,10 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
     }));
 
     try {
-      const res = await fetch('/api/chat', {
+      const { getAuthHeaders } = await import('../lib/authClient');
+      const res = await fetch('/api/ml/chat', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
           messages: apiMessages,
           role,
@@ -323,9 +324,10 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
     setIsSubmittingTicket(true);
 
     try {
-      const res = await fetch('/api/chat/human-ticket', {
+      const { getAuthHeaders } = await import('../lib/authClient');
+      const res = await fetch('/api/ml/chat/human-ticket', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
           sessionId,
           role,
@@ -365,9 +367,10 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
   // Confirm Cancellation Action
   const handleConfirmCancel = async (msgId: string, targetAppId: string) => {
     try {
-      const res = await fetch('/api/chat/confirm-cancel', {
+      const { getAuthHeaders } = await import('../lib/authClient');
+      const res = await fetch('/api/ml/chat/confirm-cancel', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
         body: JSON.stringify({
           applicationId: targetAppId,
           msisdn,
@@ -428,16 +431,16 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
 
   return (
     <div className="fixed bottom-5 right-5 z-50">
-      {/* Floating Trigger Button */}
+      {/* Floating Trigger Button — exact orange gradient pill */}
       {!isOpen && (
         <button
           onClick={() => setIsOpen(true)}
-          className="flex items-center gap-2.5 px-4 py-3 rounded-full bg-orange hover:bg-orange/95 text-white font-bold shadow-lg hover:shadow-xl transition-all duration-200 transform hover:-translate-y-0.5"
+          className="flex items-center gap-2.5 px-5 py-3 rounded-full assistant-fab font-bold cursor-pointer"
           title="Open Unitel Assistant"
         >
           <MessageSquare className="w-5 h-5 text-white" />
           <span className="text-sm">Unitel Assistant</span>
-          <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-white text-orange">
+          <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-white text-[#B93A06] shadow-xs">
             {role}
           </span>
         </button>
@@ -445,20 +448,23 @@ export const FloatingChatbot: React.FC<FloatingChatbotProps> = ({
 
       {/* Floating Chat Window */}
       {isOpen && (
-        <div className="w-[380px] sm:w-[420px] h-[580px] bg-white rounded-2xl shadow-2xl border border-slate-200 flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200">
+        <div className="w-[380px] sm:w-[420px] h-[580px] bg-[#FFF8F3] rounded-[20px] shadow-2xl border border-[#FFD7B5] flex flex-col overflow-hidden animate-in fade-in slide-in-from-bottom-4 duration-200">
           {/* Header */}
-          <div className="px-4 py-3 bg-navy text-white flex items-center justify-between shadow-xs">
+          <div
+            className="px-4 py-3 text-white flex items-center justify-between shadow-xs"
+            style={{ background: 'var(--theme-gradient-header)' }}
+          >
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-orange flex items-center justify-center text-white font-bold shadow-xs">
+              <div className="w-8 h-8 rounded-xl bg-white flex items-center justify-center text-[#B93A06] font-bold shadow-xs">
                 <Bot className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-sm font-bold leading-tight flex items-center gap-1.5">
+                <h3 className="text-sm font-bold leading-tight flex items-center gap-1.5 text-white">
                   Unitel Credit Assistant
                 </h3>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
-                  <span className="text-[11px] text-slate-300 capitalize font-medium">
+                  <span className="w-2 h-2 rounded-full bg-emerald-300 animate-pulse" />
+                  <span className="text-[11px] text-white/90 capitalize font-medium">
                     {role} • Live Chat
                   </span>
                 </div>

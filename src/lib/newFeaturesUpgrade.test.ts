@@ -7,15 +7,91 @@ import {
   parseAndValidateSuggestions,
   getOrCreateSession,
 } from '../../server/chatEngine.js';
-import { getNextApplicationNo, createSeedLoanData } from './loans';
+import { getNextApplicationNo } from './loans';
 import { LoanApplication } from '../types';
+
+function makeTestLoanData() {
+  const scores = [796, 846, 846, 424, 770, 809, 672, 882];
+  const segments = ['S1', 'S3', 'S7', 'S5', 'S3', 'S5', 'S8', 'S7'] as const;
+  const statuses = ['submitted', 'approved', 'approved', 'rejected', 'submitted', 'approved', 'submitted', 'approved'] as const;
+  const now = new Date().toISOString();
+  const applications: LoanApplication[] = scores.map((score, i) => ({
+    id: `app-seed-00${i + 1}`,
+    applicationNo: 10001 + i,
+    evaluation_id: `eval-00${i + 1}`,
+    equipment_id: 'eq-1',
+    price_kz: 90000,
+    term_months: 6,
+    monthly_emi_kz: 15000,
+    rate_pct: 0,
+    submitted_by: 'test-agent',
+    income_estimate_kz: 100000,
+    emi_share_pct: 15,
+    status: statuses[i],
+    submitted_at: now,
+    equipment: {
+      id: 'eq-1',
+      name: '4G Smartphone',
+      category: 'smartphone',
+      price_kz: 90000,
+      is_active: true,
+      active: true,
+    },
+    evaluation: {
+      id: `eval-00${i + 1}`,
+      segment_code: segments[i],
+      wallet_available: true,
+      customer: {
+        id: `cust-${i + 1}`,
+        full_name: `Test Subscriber ${10001 + i}`,
+        msisdn: `+244 923 000 00${i + 1}`,
+        national_id_masked: `***000${i + 1}`,
+        date_of_birth: '1992-01-01',
+        sim_activation_date: '2021-01-01',
+      },
+      results: {
+        evaluation_id: `eval-00${i + 1}`,
+        block_points: {} as any,
+        asset_bonus: 0,
+        total_points: 70,
+        score,
+        band_label: score >= 700 ? 'Good' : score >= 550 ? 'Acceptable' : 'High Risk',
+        confidence: 'high',
+        overlay_flags: [],
+        reasons: ['Verified test fixture'],
+        limit_kz: 150000,
+        limit_cap_applied: 'none',
+        score_version: 'test-fixture',
+        computed_at: now,
+      },
+      parameter_inputs: {},
+      created_at: now,
+    } as any,
+  }));
+
+  return {
+    applications,
+    evaluations: applications.map((a) => a.evaluation),
+    approvals: [
+      {
+        id: 'apr-004',
+        application_id: 'app-seed-004',
+        decision: 'rejected',
+        reason: 'Low repayment history',
+        approver_name: 'Senior Approver',
+        decided_at: now,
+      },
+    ],
+    auditLogs: [],
+  };
+}
 
 describe('5-Digit Application ID & Chatbot Analytics Tools Verification', () => {
   let mockApplications: LoanApplication[];
   let dbData: any;
 
   beforeEach(() => {
-    const seed: any = createSeedLoanData();
+    const seed: any = makeTestLoanData();
     mockApplications = seed.applications;
     dbData = {
       applications: mockApplications,
@@ -43,7 +119,7 @@ describe('5-Digit Application ID & Chatbot Analytics Tools Verification', () => 
     const m1 = findMatchingApplication(mockApplications, '10002');
     expect(m1).toBeDefined();
     expect(m1?.applicationNo).toBe(10002);
-    expect(m1?.evaluation?.customer?.full_name).toContain('Esperança');
+    expect(m1?.evaluation?.customer?.full_name).toContain('Subscriber 10002');
 
     // With hash
     const m2 = findMatchingApplication(mockApplications, '#10002');

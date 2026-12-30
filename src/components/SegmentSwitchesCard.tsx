@@ -111,7 +111,7 @@ export const SegmentSwitchesCard: React.FC = () => {
   );
 
   return (
-    <div className="bg-white rounded-2xl p-5 sm:p-6 border-2 border-orange/40 shadow-sm space-y-6">
+    <div className="bg-white rounded-2xl p-5 sm:p-6 border border-[#FFD7B5] shadow-sm space-y-6">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 border-b border-orange-100 pb-4">
         <div>

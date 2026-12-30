@@ -104,19 +104,19 @@ export const Approvals: React.FC = () => {
           occupation: selectedApp.evaluation?.customer?.occupation || 'independent worker',
           city: selectedApp.evaluation?.customer?.city || 'Luanda',
           assets: ['motorbike'],
-          score: selectedApp.evaluation?.results?.score || 650,
-          band: selectedApp.evaluation?.results?.band_label || 'Acceptable',
+          score: Number(selectedApp.evaluation?.results?.score ?? 0),
+          band: selectedApp.evaluation?.results?.band_label || 'ML_EVALUATED',
           confidence: selectedApp.evaluation?.results?.confidence || 'High',
-          credit_limit: selectedApp.evaluation?.results?.limit_kz || 150000,
+          credit_limit: selectedApp.evaluation?.results?.limit_kz || 0,
           equipment_name: selectedApp.equipment?.name || '4G Smartphone',
-          emi_amount: selectedApp.monthly_emi_kz || 10000,
+          emi_amount: selectedApp.monthly_emi_kz || 0,
           term_months: selectedApp.term_months || 12,
           ml_segment: selectedApp.evaluation?.segment_code || 'S3',
-          knn_summary: '5 similar customers: 4 repaid on time, 1 paid late (80% repayment chance)',
+          knn_summary: 'Matched against live PostgreSQL subscriber trajectories via /api/ml/similar.',
           red_flags: selectedApp.evaluation?.results?.address_warning ? ['Geographic address disparity'] : [],
         };
 
-        const res = await fetch('/api/ai/approver_summary', {
+        const res = await fetch('/api/ml/ai/approver_summary', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(payload),
@@ -132,7 +132,8 @@ export const Approvals: React.FC = () => {
       } catch {}
 
       // Fallback template
-      const fallbackText = `${selectedApp.evaluation?.customer?.full_name || 'Subscriber'}, 34, married, independent worker in Luanda. Owns motorbike. Score ${selectedApp.evaluation?.results?.score || 650} (${selectedApp.evaluation?.results?.band_label || 'Acceptable'}), Data confidence ${selectedApp.evaluation?.results?.confidence || 'High'}. Credit limit: ${formatKz(selectedApp.evaluation?.results?.limit_kz || 150000)}. Wants ${selectedApp.equipment?.name || '4G Smartphone'} on a ${selectedApp.term_months || 12}-month EMI of about ${formatKz(selectedApp.monthly_emi_kz)}. ML Segment: ${selectedApp.evaluation?.segment_code || 'S3'}. KNN: 5 similar customers: 4 repaid on time, 1 paid late (80% estimated repayment chance). No critical red flags detected.`;
+      const anomalyVal = Number(selectedApp.evaluation?.results?.score ?? 0);
+      const fallbackText = `${selectedApp.evaluation?.customer?.full_name || 'Subscriber'}, ${selectedApp.evaluation?.customer?.city || 'Luanda'}. Anomaly Risk ${anomalyVal.toFixed(3)} (${selectedApp.evaluation?.results?.band_label || 'ML_EVALUATED'}), Data confidence ${selectedApp.evaluation?.results?.confidence || 'High'}. Credit limit: ${formatKz(selectedApp.evaluation?.results?.limit_kz || 0)}. Requested ${selectedApp.equipment?.name || '4G Smartphone'} on a ${selectedApp.term_months || 12}-month EMI of ${formatKz(selectedApp.monthly_emi_kz)}. Segment: ${selectedApp.evaluation?.segment_code || 'S3'}.`;
       setApproverSummary(fallbackText);
       setSummaryLabel('Template summary - approver decides');
     };
@@ -178,8 +179,9 @@ export const Approvals: React.FC = () => {
     if (!selectedApp) return;
     setDecisionType(type);
     if (type === 'approved') {
+      const anomalyVal = Number(selectedApp.evaluation?.results?.score ?? 0);
       setDecisionReason(
-        `Approved: acceptable proxy score (${selectedApp.evaluation?.results?.score || 650}) and affordable ${selectedApp.emi_share_pct}% monthly debt burden.`
+        `Approved: low ML anomaly risk (${anomalyVal.toFixed(3)}) and affordable ${selectedApp.emi_share_pct}% monthly debt burden.`
       );
     } else {
       setDecisionReason('Declined: exceeds credit risk tolerance or policy affordability threshold.');
@@ -200,7 +202,7 @@ export const Approvals: React.FC = () => {
       selectedApp.id,
       decisionType,
       decisionReason,
-      currentUser.full_name || 'Dra. Maria Mendes (Approver)',
+      currentUser?.full_name || 'Approver',
       recipient
     );
 
@@ -217,16 +219,16 @@ export const Approvals: React.FC = () => {
       {/* Page Header */}
       <PageHeader
         title="Applications Queue"
-        helperText="Review proxy scores and make credit decisions."
+        helperText="Review ML anomaly risk, RL decisions, and approve credit."
         icon={CheckCircle2}
-        badgeText={`Approver: ${currentUser.full_name}`}
+        badgeText={`Approver: ${currentUser?.full_name || 'Staff'}`}
       />
 
       {/* VIEW 1: APPLICATIONS QUEUE TABLE */}
       {!selectedApp && (
         <div className="space-y-4 animate-in fade-in duration-200">
           {/* Filter Pills & Search */}
-          <div className="bg-card p-4 rounded-2xl border-2 border-orange shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="bg-card p-4 rounded-2xl border border-[#FFD7B5] shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
               <button
                 onClick={() => handleSelectTab('submitted')}
@@ -274,7 +276,7 @@ export const Approvals: React.FC = () => {
             </div>
 
             <div className="relative flex-1 max-w-xs">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-3.5 h-3.5 text-[#4B5563] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Search applicant or equipment..."
@@ -289,17 +291,17 @@ export const Approvals: React.FC = () => {
           </div>
 
           {/* Compact Table (6-8 rows per page) */}
-          <div className="bg-card rounded-2xl border-2 border-orange shadow-xs overflow-hidden w-full">
+          <div className="bg-card rounded-2xl border border-[#FFD7B5] shadow-xs overflow-hidden w-full">
             <div className="overflow-x-auto w-full">
               <table className="w-full text-left text-xs min-w-[720px]">
-                <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                <thead className="bg-slate-50 border-b border-slate-100 text-[11px] font-bold text-[#374151] uppercase tracking-wider">
                   <tr>
                     <th className="py-3 px-4 w-36">Application ID</th>
                     <th className="py-3 px-4 w-52">Subscriber</th>
                     <th className="py-3 px-4 w-28">Segment</th>
                     <th className="py-3 px-4">Equipment</th>
                     <th className="py-3 px-4 w-36">Monthly EMI</th>
-                    <th className="py-3 px-4 w-28">Score</th>
+                    <th className="py-3 px-4 w-32">Anomaly Risk (0–1)</th>
                     <th className="py-3 px-4 w-28">Status</th>
                     <th className="py-3 px-4 text-right w-24">Action</th>
                   </tr>
@@ -307,7 +309,7 @@ export const Approvals: React.FC = () => {
                 <tbody className="divide-y divide-slate-100">
                   {pagedApps.length === 0 ? (
                     <tr>
-                      <td colSpan={8} className="py-8 text-center text-slate-400">
+                      <td colSpan={8} className="py-8 text-center text-[#4B5563]">
                         No applications matching selected filter.
                       </td>
                     </tr>
@@ -328,7 +330,7 @@ export const Approvals: React.FC = () => {
                               className={`p-1 rounded-md transition-opacity ${
                                 copiedRefId === String(app.applicationNo || app.id)
                                   ? 'opacity-100 text-emerald-600 bg-emerald-50'
-                                  : 'opacity-0 group-hover/id:opacity-100 text-slate-400 hover:text-orange-600 hover:bg-orange-50'
+                                  : 'opacity-0 group-hover/id:opacity-100 text-[#4B5563] hover:text-orange-600 hover:bg-orange-50'
                               }`}
                             >
                               {copiedRefId === String(app.applicationNo || app.id) ? (
@@ -343,7 +345,7 @@ export const Approvals: React.FC = () => {
                           <span className="font-bold text-ink block">
                             {app.evaluation?.customer?.full_name || 'Subscriber'}
                           </span>
-                          <span className="text-[10px] text-slate-400 font-mono">
+                          <span className="text-[10px] text-[#4B5563] font-mono">
                             {app.evaluation?.customer?.msisdn}
                           </span>
                         </td>
@@ -354,7 +356,7 @@ export const Approvals: React.FC = () => {
                           <span className="font-medium text-slate-700 block">
                             {app.equipment?.name}
                           </span>
-                          <span className="text-[10px] text-slate-400">
+                          <span className="text-[10px] text-[#4B5563]">
                             {formatKz(app.price_kz)}
                           </span>
                         </td>
@@ -362,17 +364,30 @@ export const Approvals: React.FC = () => {
                           <span className="font-mono font-bold text-ink block">
                             {formatKz(app.monthly_emi_kz)}/mo
                           </span>
-                          <span className="text-[10px] text-slate-500 font-mono">
+                          <span className="text-[10px] text-[#374151] font-mono">
                             {app.term_months}m ({app.emi_share_pct}%)
                           </span>
                         </td>
                         <td className="py-3 px-4">
-                          <span className="font-mono font-black text-ink block text-xs">
-                            {app.evaluation?.results?.score || '—'}
-                          </span>
-                          <span className="text-[10px] text-slate-500 font-medium">
-                            {app.evaluation?.results?.band_label}
-                          </span>
+                          {app.evaluation?.results?.score !== undefined && app.evaluation?.results?.score !== null ? (
+                            <>
+                              <span className="font-mono font-black text-ink block text-xs">
+                                {Number(app.evaluation.results.score).toFixed(3)}
+                              </span>
+                              <span className="text-[10px] font-mono text-[#4B5563]">
+                                {Number(app.evaluation.results.score) <= 1
+                                  ? `${(Number(app.evaluation.results.score) * 100).toFixed(0)}% risk (0–1)`
+                                  : 'points scale'}
+                              </span>
+                            </>
+                          ) : (
+                            <span className="font-mono font-black text-ink block text-xs">—</span>
+                          )}
+                          {app.evaluation?.results?.band_label && (
+                            <span className="text-[10px] text-[#374151] font-medium block">
+                              {app.evaluation.results.band_label}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <StatusChip status={app.status} />
@@ -398,7 +413,7 @@ export const Approvals: React.FC = () => {
 
             {/* Pagination Controls (Paging 6 to 8 rows) */}
             <div className="flex items-center justify-between px-4 py-2.5 bg-slate-50 border-t border-slate-100 text-xs">
-              <span className="text-slate-500">
+              <span className="text-[#374151]">
                 Showing {Math.min(filteredApps.length, (currentPage - 1) * rowsPerPage + 1)} to{' '}
                 {Math.min(filteredApps.length, currentPage * rowsPerPage)} of {filteredApps.length} applications
               </span>
@@ -407,7 +422,7 @@ export const Approvals: React.FC = () => {
                 <button
                   disabled={currentPage <= 1}
                   onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                  className="p-1 rounded-lg border border-slate-200 text-slate-500 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="p-1 rounded-lg border border-slate-200 text-[#374151] hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -417,7 +432,7 @@ export const Approvals: React.FC = () => {
                 <button
                   disabled={currentPage >= totalPages}
                   onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                  className="p-1 rounded-lg border border-slate-200 text-slate-500 hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed"
+                  className="p-1 rounded-lg border border-slate-200 text-[#374151] hover:bg-white disabled:opacity-30 disabled:cursor-not-allowed"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
@@ -449,7 +464,7 @@ export const Approvals: React.FC = () => {
           </div>
 
           {/* 1. APPROVER SUMMARY (AI or Template) */}
-          <div className="p-4 bg-gradient-to-r from-orange-50/80 via-white to-orange-50/40 rounded-2xl border-2 border-orange/50 shadow-sm space-y-2">
+          <div className="p-4 bg-gradient-to-r from-orange-50/80 via-white to-orange-50/40 rounded-2xl border border-[#FFD7B5] shadow-sm space-y-2">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-1.5 font-bold text-xs uppercase tracking-wider text-slate-900">
                 <Sparkles className="w-4 h-4 text-orange" />
@@ -464,7 +479,7 @@ export const Approvals: React.FC = () => {
 
             <p className="text-xs text-slate-800 font-medium leading-relaxed bg-white p-3 rounded-xl border border-orange-100">
               {approverSummary || (
-                `${selectedApp.evaluation?.customer?.full_name || 'Subscriber'}, 34, married, independent worker in Luanda. Score ${selectedApp.evaluation?.results?.score || 650} (${selectedApp.evaluation?.results?.band_label || 'Acceptable'}), Data confidence ${selectedApp.evaluation?.results?.confidence || 'High'}. Wants ${selectedApp.equipment?.name || '4G Smartphone'} on a ${selectedApp.term_months || 12}-month EMI of about ${formatKz(selectedApp.monthly_emi_kz)}, within approved credit limit of ${formatKz(selectedApp.evaluation?.results?.limit_kz || 150000)}.`
+                `${selectedApp.evaluation?.customer?.full_name || 'Subscriber'}, ${selectedApp.evaluation?.customer?.city || 'Luanda'}. Anomaly Risk ${Number(selectedApp.evaluation?.results?.score ?? 0).toFixed(3)} (${selectedApp.evaluation?.results?.band_label || 'ML_EVALUATED'}), Data confidence ${selectedApp.evaluation?.results?.confidence || 'High'}. Requested ${selectedApp.equipment?.name || '4G Smartphone'} on a ${selectedApp.term_months || 12}-month EMI of ${formatKz(selectedApp.monthly_emi_kz)}, within credit limit of ${formatKz(selectedApp.evaluation?.results?.limit_kz || 0)}.`
               )}
             </p>
           </div>
@@ -605,7 +620,7 @@ export const Approvals: React.FC = () => {
                     <ShieldCheck className="w-4 h-4 text-orange" />
                     <span>BNA Underwriting Checks Passed</span>
                   </div>
-                  <span className="text-[11px] text-slate-500 block">
+                  <span className="text-[11px] text-[#374151] block">
                     No SIM-swap hold detected. 30% debt cap validated.
                   </span>
                 </div>
@@ -625,33 +640,33 @@ export const Approvals: React.FC = () => {
                 <div className="flex items-center gap-2">
                   <span
                     className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                      (selectedApp.evaluation?.results?.score || 650) >= 700
+                      Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.25
                         ? 'bg-emerald-100 text-emerald-800'
-                        : (selectedApp.evaluation?.results?.score || 650) >= 550
+                        : Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.55
                         ? 'bg-amber-100 text-amber-800'
                         : 'bg-red-100 text-red-800'
                     }`}
                   >
-                    {(selectedApp.evaluation?.results?.score || 650) >= 700
+                    {Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.25
                       ? 'Suggest: Approve'
-                      : (selectedApp.evaluation?.results?.score || 650) >= 550
+                      : Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.55
                       ? 'Suggest: Review'
-                      : 'Suggest: Reject'}
+                      : 'Suggest: Hold / Decline'}
                   </span>
                   <span className="text-[11px] text-slate-600 font-medium">
-                    {(selectedApp.evaluation?.results?.score || 650) >= 700
-                      ? 'Tier 1 Standard • 12m Term • 0 Kz downpayment'
-                      : (selectedApp.evaluation?.results?.score || 650) >= 550
-                      ? `Tier 2 Starter • 6m Term • 15% downpayment (${formatKz(Math.round(selectedApp.price_kz * 0.15))})`
-                      : 'High Risk • Criteria not met'}
+                    {Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.25
+                      ? 'Low Anomaly • Standard/Enhanced EMI Eligible'
+                      : Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.55
+                      ? `Guarded Anomaly • Starter Tier • 15% downpayment (${formatKz(Math.round(selectedApp.price_kz * 0.15))})`
+                      : 'Elevated Anomaly Risk • Manual Audit Required'}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-500 leading-tight">
-                  {(selectedApp.evaluation?.results?.score || 650) >= 700
-                    ? 'Consistent recharge patterns, verified KYC, and low debt-service ratio.'
-                    : (selectedApp.evaluation?.results?.score || 650) >= 550
-                    ? 'Acceptable telecom history; recommend verifying secondary contact or 15% upfront downpayment.'
-                    : 'Insufficient SIM activity tenure and unverified alternative documentation.'}
+                <p className="text-[11px] text-[#374151] leading-tight">
+                  {Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.25
+                    ? 'Consistent telecom & network behavior with low Autoencoder reconstruction error.'
+                    : Number(selectedApp.evaluation?.results?.score ?? 0) <= 0.55
+                    ? 'Moderate anomaly or thin-file telemetry; recommend verifying secondary contact or starter limit.'
+                    : 'High anomaly risk detected by unsupervised ensemble.'}
                 </p>
               </div>
 
@@ -687,7 +702,7 @@ export const Approvals: React.FC = () => {
       <Modal
         isOpen={decisionModalOpen && !!selectedApp}
         onClose={() => setDecisionModalOpen(false)}
-        className="bg-white rounded-2xl max-w-lg md:max-w-xl w-full p-6 sm:p-7 shadow-2xl border-2 border-orange/40 space-y-5"
+        className="bg-white rounded-2xl max-w-lg md:max-w-xl w-full p-6 sm:p-7 shadow-2xl border border-[#FFD7B5] space-y-5"
       >
         {selectedApp && (
           <>
@@ -697,7 +712,7 @@ export const Approvals: React.FC = () => {
               </h3>
               <button
                 onClick={() => setDecisionModalOpen(false)}
-                className="text-slate-400 hover:text-slate-600"
+                className="text-[#4B5563] hover:text-slate-600"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -724,7 +739,7 @@ export const Approvals: React.FC = () => {
                 />
               </div>
 
-              <span className="text-[11px] text-slate-400 block">
+              <span className="text-[11px] text-[#4B5563] block">
                 This note will be included directly in the email dispatched to {selectedApp.evaluation?.customer?.email || 'the applicant'}.
               </span>
             </div>

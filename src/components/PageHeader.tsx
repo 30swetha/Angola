@@ -3,8 +3,8 @@ import { ArrowLeft } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 
 interface PageHeaderProps {
-  title: string; // 4 words or less
-  subtitle?: string; // 10 words or less
+  title: string;
+  subtitle?: string;
   helperText?: string;
   icon?: React.ElementType;
   showBack?: boolean;
@@ -35,46 +35,49 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   };
 
   return (
-    <div className="page-header-strip mb-5 flex flex-wrap items-center justify-between gap-3 animate-in fade-in">
-      <div className="flex items-center gap-3">
+    <div className="page-header-strip mb-6 flex flex-wrap items-center justify-between gap-4 animate-page-enter">
+      {/* Subtle decorative warm accent orb (non-obtrusive) */}
+      <div className="absolute -right-8 -top-10 w-36 h-36 rounded-full bg-orange-soft/70 pointer-events-none blur-xl" />
+
+      <div className="relative z-10 flex items-center gap-3.5">
         {showBack && (
           <button
             type="button"
             onClick={handleBack}
-            className="p-1.5 rounded-lg bg-white/20 hover:bg-white/30 text-white transition-all cursor-pointer mr-1"
+            className="p-2 rounded-xl bg-white border border-orange-border hover:bg-orange-soft text-ink transition-all cursor-pointer mr-1 shadow-2xs"
             title="Back to previous screen"
             aria-label="Back"
           >
-            <ArrowLeft className="w-4 h-4 stroke-[2.5]" />
+            <ArrowLeft className="w-4 h-4 stroke-[2.2]" />
           </button>
         )}
 
         {Icon && (
-          <div className="w-9 h-9 rounded-xl bg-white/20 backdrop-blur-xs flex items-center justify-center text-white shrink-0 shadow-xs">
-            <Icon className="w-5 h-5 stroke-[2.5]" />
+          <div className="w-11 h-11 rounded-2xl bg-orange-soft border border-orange-border flex items-center justify-center text-orange-btn shrink-0 shadow-2xs">
+            <Icon className="w-5 h-5 stroke-[2.2]" />
           </div>
         )}
 
         <div>
-          <div className="flex items-center gap-2">
-            <h1 className="text-xl md:text-2xl font-black text-white leading-tight font-heading">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-xl md:text-2xl font-bold text-[#111827] leading-tight font-heading">
               {title}
             </h1>
             {badgeText && (
-              <span className="hidden sm:inline-block px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-white/20 text-white backdrop-blur-xs border border-white/20">
+              <span className="hidden sm:inline-flex items-center px-3 py-0.5 rounded-full text-[11px] font-bold bg-orange-soft text-orange-900 border border-orange-border">
                 {badgeText}
               </span>
             )}
           </div>
           {desc && (
-            <p className="text-xs text-white/90 font-medium mt-0.5 max-w-xl">
+            <p className="text-xs sm:text-sm text-[#374151] font-medium mt-0.5 max-w-2xl">
               {desc}
             </p>
           )}
         </div>
       </div>
 
-      {action && <div className="flex items-center gap-2">{action}</div>}
+      {action && <div className="relative z-10 flex items-center gap-2.5">{action}</div>}
     </div>
   );
 };

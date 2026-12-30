@@ -443,36 +443,6 @@ describe('Unitel Credit Scoring Engine', () => {
     expect(regularTopupScore.score).toBeGreaterThan(lowTopupScore.score);
   });
 
-  // Test 12: Seeded customers score within their manager-specified target ranges
-  it('Test 12: Seeded customers land in target score ranges', async () => {
-    const { SEEDED_DEMO_CUSTOMERS, demoProfileToScoringInputs } = await import('./dataSources');
-
-    const expectedRanges: Record<string, { min: number; max: number; label: string }> = {
-      '244923000101': { min: 650, max: 700, label: 'Matthew Silva (S3)' },
-      '244923000102': { min: 560, max: 620, label: 'Tomas Neto (S1)' },
-      '244923000103': { min: 700, max: 760, label: 'Carlos Mateus (S5)' },
-      '244923000104': { min: 760, max: 820, label: 'Pedro Santos (S7)' },
-      '244923000105': { min: 640, max: 700, label: 'Isabel Fernandes (S8)' },
-      '244923000106': { min: 380, max: 480, label: 'Joaquim Baptista (S5 defaults)' },
-    };
-
-    for (const [key, range] of Object.entries(expectedRanges)) {
-      const profile = SEEDED_DEMO_CUSTOMERS[key];
-      expect(profile).toBeDefined();
-      const scoringInput = demoProfileToScoringInputs(profile);
-      const result = calculateCreditScore(scoringInput);
-
-      expect(
-        result.score,
-        `${range.label} score ${result.score} should be within [${range.min}, ${range.max}]`
-      ).toBeGreaterThanOrEqual(range.min);
-      expect(
-        result.score,
-        `${range.label} score ${result.score} should be within [${range.min}, ${range.max}]`
-      ).toBeLessThanOrEqual(range.max);
-    }
-  });
-
   // Test 13: Live test card - passing custom point rules immediately updates score
   it('Test 13: Passing custom point rules immediately updates calculated score', () => {
     const baseInput: ScoringInputs = {

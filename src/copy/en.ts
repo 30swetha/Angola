@@ -34,6 +34,8 @@ export const COPY = {
     applications: 'Applications',
     evaluations: 'Evaluations',
     dashboard: 'Dashboard',
+    portfolio: 'Customer portfolio',
+    flow: 'ML flow',
     queue: 'Applications queue',
     approvals: 'Applications queue',
     instantCheck: 'Instant credit check',

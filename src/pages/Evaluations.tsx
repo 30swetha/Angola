@@ -43,7 +43,7 @@ export const Evaluations: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-navy">{COPY.nav.evaluations}</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
+          <p className="text-sm text-[#374151] mt-0.5">
             History of customer credit evaluations, segment assignments, proxy scores, and credit limits.
           </p>
         </div>
@@ -57,10 +57,10 @@ export const Evaluations: React.FC = () => {
       </div>
 
       {/* Search and Filters */}
-      <div className="card-warm p-4 bg-white border-2 border-orange flex flex-wrap items-center justify-between gap-4">
+      <div className="card-warm p-4 bg-white border border-[#FFD7B5] flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
           <div className="relative flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#4B5563] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Search by customer name, phone, or ID..."
@@ -84,21 +84,21 @@ export const Evaluations: React.FC = () => {
           </select>
         </div>
 
-        <div className="text-xs text-slate-500 font-mono font-bold">
+        <div className="text-xs text-[#374151] font-mono font-bold">
           Showing {filtered.length} of {evaluations.length} records
         </div>
       </div>
 
       {/* Evaluations Table */}
-      <div className="card-warm bg-white border-2 border-orange overflow-hidden shadow-xs w-full">
+      <div className="card-warm bg-white border border-[#FFD7B5] overflow-hidden shadow-xs w-full">
         <div className="overflow-x-auto w-full">
           <table className="min-w-full divide-y divide-slate-200 text-xs min-w-[700px]">
-            <thead className="bg-[#FAF8F5] text-navy font-bold border-b border-orange-border/70">
+            <thead className="bg-[#FFF8F3] text-navy font-bold border-b border-orange-border/70">
               <tr>
                 <th className="py-3 px-4 text-left">Customer</th>
                 <th className="py-3 px-3 text-left">Segment</th>
-                <th className="py-3 px-3 text-center">Score</th>
-                <th className="py-3 px-3 text-left">Score Band</th>
+                <th className="py-3 px-3 text-center">Anomaly Risk</th>
+                <th className="py-3 px-3 text-left">RL Policy Tier</th>
                 <th className="py-3 px-3 text-left">Confidence</th>
                 <th className="py-3 px-4 text-right">Credit Limit</th>
                 <th className="py-3 px-3 text-center">Wallet Data</th>
@@ -109,7 +109,7 @@ export const Evaluations: React.FC = () => {
             <tbody className="divide-y divide-slate-border">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="py-12 text-center text-slate-400">
+                  <td colSpan={9} className="py-12 text-center text-[#4B5563]">
                     <ClipboardList className="w-8 h-8 mx-auto mb-2 opacity-40" />
                     <span>No evaluations match your search criteria.</span>
                   </td>
@@ -128,7 +128,7 @@ export const Evaluations: React.FC = () => {
                       {/* Customer Name & Phone */}
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-bold text-navy">{ev.customer?.full_name}</div>
-                        <div className="text-[11px] font-mono text-slate-400 flex items-center gap-1.5 mt-0.5">
+                        <div className="text-[11px] font-mono text-[#4B5563] flex items-center gap-1.5 mt-0.5">
                           <span>{ev.customer?.msisdn}</span>
                           <span>&bull;</span>
                           <span>{ev.customer?.national_id_masked || maskNationalId('000000000AA00')}</span>
@@ -145,17 +145,17 @@ export const Evaluations: React.FC = () => {
                         </span>
                       </td>
 
-                      {/* Score */}
+                      {/* ML Anomaly Risk */}
                       <td className="py-3 px-3 whitespace-nowrap text-center">
                         <span className="font-mono text-sm font-extrabold text-navy">
-                          {res?.score ?? '—'}
+                          {res?.score !== undefined && res?.score !== null ? Number(res.score).toFixed(3) : '—'}
                         </span>
                       </td>
 
-                      {/* Score Band */}
+                      {/* RL Policy Tier */}
                       <td className="py-3 px-3 whitespace-nowrap">
                         <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-700">
-                          {res?.band_label ?? 'Scored'}
+                          {res?.band_label ?? 'ML Evaluated'}
                         </span>
                       </td>
 
@@ -186,7 +186,7 @@ export const Evaluations: React.FC = () => {
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${ev.wallet_available
                             ? 'bg-purple-100 text-purple-800'
-                            : 'bg-slate-100 text-slate-500'
+                            : 'bg-slate-100 text-[#374151]'
                             }`}
                         >
                           {ev.wallet_available ? 'Active' : 'Off'}
@@ -194,7 +194,7 @@ export const Evaluations: React.FC = () => {
                       </td>
 
                       {/* Date */}
-                      <td className="py-3 px-3 whitespace-nowrap text-slate-500 text-[11px] font-mono">
+                      <td className="py-3 px-3 whitespace-nowrap text-[#374151] text-[11px] font-mono">
                         {new Date(ev.created_at).toLocaleDateString()}
                       </td>
 
@@ -205,7 +205,7 @@ export const Evaluations: React.FC = () => {
                             e.stopPropagation();
                             setInspectEval(ev);
                           }}
-                          className="p-1 rounded text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors"
+                          className="p-1 rounded text-[#4B5563] hover:text-navy hover:bg-slate-100 transition-colors"
                           title="Inspect details"
                         >
                           <Eye className="w-4 h-4" />
@@ -224,7 +224,7 @@ export const Evaluations: React.FC = () => {
       <Modal
         isOpen={!!inspectEval}
         onClose={() => setInspectEval(null)}
-        className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border-2 border-orange/40 p-6 sm:p-7 space-y-6 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-[#FFD7B5] p-6 sm:p-7 space-y-6 animate-in zoom-in-95 duration-150"
       >
         {inspectEval && (
           <div>
@@ -236,21 +236,21 @@ export const Evaluations: React.FC = () => {
                 <h3 className="text-lg font-bold text-navy mt-0.5">
                   {inspectEval.customer?.full_name} ({inspectEval.customer?.msisdn})
                 </h3>
-                <span className="text-xs text-slate-400 font-mono">ID: {inspectEval.id}</span>
+                <span className="text-xs text-[#4B5563] font-mono">ID: {inspectEval.id}</span>
               </div>
               <button
                 onClick={() => setInspectEval(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100"
+                className="p-1.5 rounded-lg text-[#4B5563] hover:text-navy hover:bg-slate-100"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            {/* Score & Limit Overview */}
+            {/* ML Anomaly & Limit Overview */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex flex-col items-center justify-center">
                 <ScoreGauge
-                  score={inspectEval.results?.score || 600}
+                  score={Number(inspectEval.results?.score ?? 0) <= 1 ? Number(inspectEval.results?.score ?? 0) : 0}
                   bandLabel={inspectEval.results?.band_label}
                   size={180}
                 />
@@ -269,17 +269,17 @@ export const Evaluations: React.FC = () => {
 
                 <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1.5">
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Assigned Segment:</span>
+                    <span className="text-[#374151]">Assigned Segment:</span>
                     <span className="font-bold font-mono text-navy">{inspectEval.segment_code}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Data Confidence:</span>
+                    <span className="text-[#374151]">Data Confidence:</span>
                     <span className="font-bold text-emerald-700 capitalize">
                       {inspectEval.results?.confidence}
                     </span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="text-slate-500">Asset Bonus:</span>
+                    <span className="text-[#374151]">Asset Bonus:</span>
                     <span className="font-bold text-navy">+{inspectEval.results?.asset_bonus} pts</span>
                   </div>
                 </div>

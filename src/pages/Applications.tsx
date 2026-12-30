@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { COPY } from '../copy/en';
 import { LoanApplication, Evaluation } from '../types';
@@ -7,6 +7,8 @@ import { getStoredEvaluations } from '../lib/evaluations';
 import { useSyncDatabase } from '../lib/syncClient';
 import { getStoredEquipment } from '../lib/config';
 import { useAuth } from '../context/AuthContext';
+import { getAuthHeaders } from '../lib/authClient';
+import { getRoleLabel, getRoleBadgeStyle } from '../lib/roleStyles';
 import { formatKz } from '../lib/money';
 import {
   FileSpreadsheet,
@@ -75,14 +77,50 @@ export const Applications: React.FC = () => {
   const [customerNotificationEmail, setCustomerNotificationEmail] = useState<string>('bhargownarravula777@gmail.com');
   const [formError, setFormError] = useState<string>('');
 
+  const refreshData = useCallback(async () => {
+    const myId = currentUser?.user_id || currentUser?.id;
+    let allApps = getStoredApplications();
+
+    try {
+      const res = await fetch('/api/ml/applications', {
+        headers: { ...getAuthHeaders() },
+      });
+      if (res.ok) {
+        const serverApps = await res.json();
+        if (Array.isArray(serverApps)) {
+          const map = new Map<string, LoanApplication>();
+          for (const a of serverApps) {
+            if (a?.id && !a.deleted_at) map.set(a.id, a);
+          }
+          for (const a of allApps) {
+            if (a?.id && !a.deleted_at && !map.has(a.id)) map.set(a.id, a);
+          }
+          allApps = Array.from(map.values());
+        }
+      }
+    } catch {
+      // fall back cleanly to local storage cache
+    }
+
+    const scopedApps =
+      role === 'front_desk' && myId
+        ? allApps.filter((a: any) => {
+            const owner = a.submitted_by_user_id || a.submitted_by;
+            const evalAnalyst = a.evaluation?.analyst_id;
+            return (
+              owner === myId ||
+              evalAnalyst === myId ||
+              (a.submitted_by_username && a.submitted_by_username === currentUser?.username)
+            );
+          })
+        : allApps;
+    setApplications(scopedApps);
+    setEvaluations(getStoredEvaluations());
+  }, [role, currentUser]);
+
   useEffect(() => {
     refreshData();
-  }, []);
-
-  const refreshData = () => {
-    setApplications(getStoredApplications());
-    setEvaluations(getStoredEvaluations());
-  };
+  }, [refreshData]);
 
   // Respond to ?evalId=...&openModal=true from NewEvaluation Step 6
   useEffect(() => {
@@ -181,7 +219,7 @@ export const Applications: React.FC = () => {
       monthly_emi_kz: monthlyEmiKz,
       emi_share_pct: emiSharePct,
       status: 'submitted',
-      submitted_by: currentUser.id || '00000000-0000-0000-0000-000000000001',
+      submitted_by: currentUser?.user_id || currentUser?.id || '00000000-0000-0000-0000-000000000001',
       submitted_at: new Date().toISOString(),
       evaluation: selectedEval,
       equipment: selectedEquipment,
@@ -198,11 +236,13 @@ export const Applications: React.FC = () => {
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <h1 className="text-2xl font-bold text-navy">{COPY.nav.applications}</h1>
-            <span className="badge-warm capitalize">{role} Desk</span>
+            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${getRoleBadgeStyle(role).pill}`}>
+              {getRoleLabel(role)}
+            </span>
           </div>
-          <p className="text-sm text-slate-500 mt-0.5">
+          <p className="text-sm text-[#374151] mt-0.5">
             Equipment loan financing applications, 3–12 month EMI plans, and affordability tracking.
           </p>
         </div>
@@ -231,7 +271,7 @@ export const Applications: React.FC = () => {
           </div>
           <button
             onClick={() => setPurchaseSuccessMessage('')}
-            className="text-xs text-slate-500 hover:text-navy px-2 py-1 font-bold"
+            className="text-xs text-[#374151] hover:text-navy px-2 py-1 font-bold"
           >
             Dismiss
           </button>
@@ -257,33 +297,28 @@ export const Applications: React.FC = () => {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setJustSubmittedApp(null)}
-              className="text-xs text-slate-500 hover:text-navy px-2 py-1"
+              className="text-xs text-[#374151] hover:text-navy px-2 py-1"
             >
               Dismiss
             </button>
-            <button
-              onClick={() => {
-                const port = typeof window !== 'undefined' ? window.location.port : '';
-                if (port === '5174') {
-                  navigate('/approver/queue');
-                } else {
-                  window.location.href = `http://${window.location.hostname || 'localhost'}:5174/approver/queue`;
-                }
-              }}
-              className="btn-primary text-xs font-bold flex items-center gap-1.5 py-2 px-4 shadow-sm"
-            >
-              <span>Go to Approvals Queue to Approve/Reject Now</span>
-              <ArrowRight className="w-4 h-4" />
-            </button>
+            {(role === 'approver' || role === 'admin') && (
+              <button
+                onClick={() => navigate('/approver/queue')}
+                className="btn-primary text-xs font-bold flex items-center gap-1.5 py-2 px-4 shadow-sm"
+              >
+                <span>Go to Approvals Queue</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            )}
           </div>
         </div>
       )}
 
       {/* Search and Filters */}
-      <div className="card-warm p-4 bg-white border-2 border-orange flex flex-wrap items-center justify-between gap-4">
+      <div className="card-warm p-4 bg-white border border-[#FFD7B5] flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3 flex-1 min-w-[280px]">
           <div className="relative flex-1 max-w-sm">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-[#4B5563] absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               placeholder="Search by customer, device name, or app ID..."
@@ -308,16 +343,16 @@ export const Applications: React.FC = () => {
           </select>
         </div>
 
-        <div className="text-xs text-slate-500 font-mono font-bold">
+        <div className="text-xs text-[#374151] font-mono font-bold">
           Showing {filtered.length} of {applications.length} applications
         </div>
       </div>
 
       {/* Applications Table */}
-      <div className="card-warm bg-white border-2 border-orange overflow-hidden shadow-xs w-full">
+      <div className="card-warm bg-white border border-[#FFD7B5] overflow-hidden shadow-xs w-full">
         <div className="overflow-x-auto w-full">
           <table className="min-w-full divide-y divide-slate-200 text-xs min-w-[700px]">
-            <thead className="bg-[#FAF8F5] text-navy font-bold border-b border-orange-border/70">
+            <thead className="bg-[#FFF8F3] text-navy font-bold border-b border-orange-border/70">
               <tr>
                 <th className="py-3 px-4 text-left">Application ID</th>
                 <th className="py-3 px-4 text-left">Customer</th>
@@ -334,7 +369,7 @@ export const Applications: React.FC = () => {
             <tbody className="divide-y divide-slate-border">
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={10} className="py-12 text-center text-slate-400">
+                  <td colSpan={10} className="py-12 text-center text-[#4B5563]">
                     <FileSpreadsheet className="w-8 h-8 mx-auto mb-2 opacity-40" />
                     <span>No applications match your search criteria.</span>
                   </td>
@@ -365,7 +400,7 @@ export const Applications: React.FC = () => {
                             title="Copy Application ID"
                             className={`p-1 rounded-md transition-opacity ${copiedAppId === String(app.applicationNo || app.id)
                                 ? 'opacity-100 text-emerald-600 bg-emerald-50'
-                                : 'opacity-0 group-hover/id:opacity-100 text-slate-400 hover:text-orange hover:bg-orange/10'
+                                : 'opacity-0 group-hover/id:opacity-100 text-[#4B5563] hover:text-orange hover:bg-orange/10'
                               }`}
                           >
                             {copiedAppId === String(app.applicationNo || app.id) ? (
@@ -380,7 +415,7 @@ export const Applications: React.FC = () => {
                       {/* Customer */}
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-bold text-navy">{cust?.full_name}</div>
-                        <div className="text-[11px] text-slate-400 font-mono">
+                        <div className="text-[11px] text-[#4B5563] font-mono">
                           {cust?.msisdn} &bull; {app.evaluation?.segment_code}
                         </div>
                       </td>
@@ -388,7 +423,7 @@ export const Applications: React.FC = () => {
                       {/* Equipment */}
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="font-medium text-slate-800">{app.equipment?.name}</div>
-                        <div className="text-[11px] text-slate-400">{app.equipment?.category}</div>
+                        <div className="text-[11px] text-[#4B5563]">{app.equipment?.category}</div>
                       </td>
 
                       {/* Price */}
@@ -409,15 +444,23 @@ export const Applications: React.FC = () => {
                       </td>
 
                       {/* EMI Share & Affordability Cap */}
-                      <td className="py-3 px-3 whitespace-nowrap text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${app.emi_share_pct > 30.0
-                            ? 'bg-red-100 text-red-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                            }`}
-                        >
-                          {app.emi_share_pct}%
-                        </span>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="inline-flex items-center justify-center gap-2 w-full">
+                          <div className="w-12 h-1.5 rounded-full bg-slate-200 overflow-hidden shrink-0" title={`${app.emi_share_pct}% of monthly income (30% cap)`}>
+                            <div
+                              className={`h-full rounded-full ${app.emi_share_pct > 30.0 ? 'bg-red-500' : 'bg-emerald-500'}`}
+                              style={{ width: `${Math.min(100, Math.max(4, Number(app.emi_share_pct) || 0))}%` }}
+                            />
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded text-[10px] font-bold font-mono ${app.emi_share_pct > 30.0
+                              ? 'bg-red-100 text-red-800'
+                              : 'bg-emerald-100 text-emerald-800'
+                              }`}
+                          >
+                            {app.emi_share_pct}%
+                          </span>
+                        </div>
                       </td>
 
                       {/* Status */}
@@ -426,7 +469,7 @@ export const Applications: React.FC = () => {
                       </td>
 
                       {/* Submitted Date */}
-                      <td className="py-3 px-4 whitespace-nowrap text-slate-500 text-[11px] font-mono">
+                      <td className="py-3 px-4 whitespace-nowrap text-[#374151] text-[11px] font-mono">
                         {new Date(app.submitted_at).toLocaleDateString()}
                       </td>
 
@@ -451,7 +494,7 @@ export const Applications: React.FC = () => {
                               e.stopPropagation();
                               setInspectApp(app);
                             }}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors"
+                            className="p-1.5 rounded-lg text-[#4B5563] hover:text-navy hover:bg-slate-100 transition-colors"
                             title="Inspect application details"
                           >
                             <Eye className="w-4 h-4" />
@@ -461,7 +504,7 @@ export const Applications: React.FC = () => {
                               e.stopPropagation();
                               setDeleteConfirmApp(app);
                             }}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-red-600 hover:bg-red-50 transition-colors"
+                            className="p-1.5 rounded-lg text-[#4B5563] hover:text-red-600 hover:bg-red-50 transition-colors"
                             title={`Delete ${cust?.full_name || 'applicant'}`}
                           >
                             <Trash2 className="w-4 h-4" />
@@ -481,7 +524,7 @@ export const Applications: React.FC = () => {
       <Modal
         isOpen={isNewModalOpen}
         onClose={() => setIsNewModalOpen(false)}
-        className="bg-white rounded-2xl max-w-3xl md:max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border-2 border-orange/40 p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-3xl md:max-w-4xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-[#FFD7B5] p-6 sm:p-8 space-y-6 animate-in zoom-in-95 duration-150"
       >
         <div className="flex items-start justify-between border-b border-slate-100 pb-4">
           <div>
@@ -489,16 +532,16 @@ export const Applications: React.FC = () => {
               <span className="text-xs font-mono font-bold text-orange uppercase tracking-wider bg-orange-soft/60 px-2.5 py-0.5 rounded-full">
                 Origination
               </span>
-              <span className="text-xs text-slate-400 font-medium">&bull; Fast Device Credit</span>
+              <span className="text-xs text-[#4B5563] font-medium">&bull; Fast Device Credit</span>
             </div>
             <h3 className="text-xl font-bold text-navy mt-1">Create Equipment Loan Application</h3>
-            <p className="text-xs text-slate-500 mt-0.5">
+            <p className="text-xs text-[#374151] mt-0.5">
               Select customer score, choose catalog equipment within approved limits, and submit for instant decision.
             </p>
           </div>
           <button
             onClick={() => setIsNewModalOpen(false)}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-navy hover:bg-slate-100 transition-colors"
+            className="p-1.5 rounded-lg text-[#4B5563] hover:text-navy hover:bg-slate-100 transition-colors"
           >
             <X className="w-5 h-5" />
           </button>
@@ -525,12 +568,12 @@ export const Applications: React.FC = () => {
                 >
                   {evaluations.map((ev) => (
                     <option key={ev.id} value={ev.id}>
-                      {ev.customer?.full_name} ({ev.segment_code}) — Score: {ev.results?.score || '—'} &bull; Limit: {formatKz(ev.results?.limit_kz || 0)}
+                      {ev.customer?.full_name} ({ev.segment_code}) — Anomaly: {ev.results?.score !== undefined ? Number(ev.results.score).toFixed(3) : '—'} &bull; Limit: {formatKz(ev.results?.limit_kz || 0)}
                     </option>
                   ))}
                 </select>
                 {selectedEval && (
-                  <div className="p-3 rounded-xl bg-[#FAF8F5] border border-orange-border/70 text-xs flex justify-between items-center text-slate-700">
+                  <div className="p-3 rounded-xl bg-[#FFF8F3] border border-orange-border/70 text-xs flex justify-between items-center text-slate-700">
                     <span className="font-medium">Approved Credit Limit:</span>
                     <span className="font-mono font-extrabold text-orange text-sm">
                       {formatKz(creditLimitKz)}
@@ -543,7 +586,7 @@ export const Applications: React.FC = () => {
               <div className="space-y-1.5">
                 <div className="flex justify-between items-center">
                   <label className="font-bold text-navy text-xs">2. Select Equipment from Catalog *</label>
-                  <span className="text-[11px] text-slate-500 font-mono">
+                  <span className="text-[11px] text-[#374151] font-mono">
                     Filtered by {formatKz(creditLimitKz)} Limit
                   </span>
                 </div>
@@ -585,7 +628,7 @@ export const Applications: React.FC = () => {
             <div className="space-y-4">
               {/* 4. Affordability Summary */}
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-[#374151]">
                   Affordability Assessment
                 </div>
                 <div className="flex justify-between items-center text-xs">
@@ -618,7 +661,7 @@ export const Applications: React.FC = () => {
               </div>
 
               {/* 5. Applicant & Analyst Notification Email */}
-              <div className="space-y-2 bg-[#FAF8F5] p-4 rounded-xl border border-orange-border/80">
+              <div className="space-y-2 bg-[#FFF8F3] p-4 rounded-xl border border-orange-border/80">
                 <label className="font-bold text-navy flex items-center justify-between text-xs">
                   <span className="flex items-center gap-1.5">
                     <Mail className="w-4 h-4 text-orange" />
@@ -636,7 +679,7 @@ export const Applications: React.FC = () => {
                   className="input-base text-xs font-mono font-semibold"
                   required
                 />
-                <span className="text-[11px] text-slate-500 block leading-relaxed">
+                <span className="text-[11px] text-[#374151] block leading-relaxed">
                   Application confirmation and subsequent Approver decisions will be dispatched to this email.
                 </span>
               </div>
@@ -667,7 +710,7 @@ export const Applications: React.FC = () => {
       <Modal
         isOpen={!!inspectApp}
         onClose={() => setInspectApp(null)}
-        className="bg-white rounded-2xl max-w-2xl md:max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border-2 border-orange/40 p-6 sm:p-7 space-y-5 animate-in zoom-in-95 duration-150"
+        className="bg-white rounded-2xl max-w-2xl md:max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl border border-[#FFD7B5] p-6 sm:p-7 space-y-5 animate-in zoom-in-95 duration-150"
       >
         {inspectApp && (
           <div>
@@ -682,7 +725,7 @@ export const Applications: React.FC = () => {
               </div>
               <button
                 onClick={() => setInspectApp(null)}
-                className="p-1 rounded text-slate-400 hover:text-navy"
+                className="p-1 rounded text-[#4B5563] hover:text-navy"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -691,25 +734,25 @@ export const Applications: React.FC = () => {
             <div className="space-y-3 text-xs">
               <div className="p-3 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Applicant:</span>
+                  <span className="text-[#374151]">Applicant:</span>
                   <span className="font-bold text-navy">{inspectApp.evaluation?.customer?.full_name}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Equipment:</span>
+                  <span className="text-[#374151]">Equipment:</span>
                   <span className="font-bold text-navy">{inspectApp.equipment?.name}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Price:</span>
+                  <span className="text-[#374151]">Price:</span>
                   <span className="font-mono font-bold text-navy">{formatKz(inspectApp.price_kz)}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Term / Monthly EMI:</span>
+                  <span className="text-[#374151]">Term / Monthly EMI:</span>
                   <span className="font-mono font-bold text-navy">
                     {inspectApp.term_months}m &bull; {formatKz(inspectApp.monthly_emi_kz)}/mo
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-500">Status:</span>
+                  <span className="text-[#374151]">Status:</span>
                   <StatusChip status={inspectApp.status} />
                 </div>
               </div>
@@ -751,10 +794,10 @@ export const Applications: React.FC = () => {
 
               {inspectApp.evaluation?.results && (
                 <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 space-y-1">
-                  <span className="font-bold text-navy">Scoring Audit Footprint:</span>
+                  <span className="font-bold text-navy">ML Audit Footprint:</span>
                   <div className="flex justify-between text-[11px] text-slate-700">
-                    <span>Proxy Score: <strong>{inspectApp.evaluation.results.score}</strong></span>
-                    <span>Band: <strong>{inspectApp.evaluation.results.band_label}</strong></span>
+                    <span>Anomaly Risk: <strong>{Number(inspectApp.evaluation.results.score ?? 0).toFixed(3)}</strong></span>
+                    <span>RL Tier: <strong>{inspectApp.evaluation.results.band_label}</strong></span>
                     <span>Confidence: <strong>{inspectApp.evaluation.results.confidence}</strong></span>
                   </div>
                 </div>
@@ -788,18 +831,18 @@ export const Applications: React.FC = () => {
                 </div>
                 <div>
                   <h3 className="text-base font-black text-ink">Order Confirmation</h3>
-                  <p className="text-[11px] text-slate-500">Collect equipment at retail branch</p>
+                  <p className="text-[11px] text-[#374151]">Collect equipment at retail branch</p>
                 </div>
               </div>
               <button
                 onClick={() => setOrderConfirmApp(null)}
-                className="p-1 rounded text-slate-400 hover:text-ink"
+                className="p-1 rounded text-[#4B5563] hover:text-ink"
               >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
-            <div className="space-y-3 text-xs bg-[#FFF7EC] p-4 rounded-xl border border-orange-border/80">
+            <div className="space-y-3 text-xs bg-[#FFF8F3] p-4 rounded-xl border border-orange-border/80">
               <div className="flex justify-between">
                 <span className="text-slate-600">Subscriber:</span>
                 <span className="font-extrabold text-ink">{orderConfirmApp.evaluation?.customer?.full_name}</span>
@@ -820,7 +863,7 @@ export const Applications: React.FC = () => {
                 <Store className="w-4 h-4 text-orange shrink-0 mt-0.5" />
                 <div>
                   <strong className="block text-ink">Collect at store:</strong>
-                  <span className="text-[11px] text-slate-500">Unitel Flagship Store — Kinaxixi / Shopping Luanda</span>
+                  <span className="text-[11px] text-[#374151]">Unitel Flagship Store — Kinaxixi / Shopping Luanda</span>
                 </div>
               </div>
             </div>
@@ -861,7 +904,7 @@ export const Applications: React.FC = () => {
               <h3 className="text-base font-bold text-slate-900">
                 Delete {deleteConfirmApp.evaluation?.customer?.full_name || 'Application'}?
               </h3>
-              <p className="text-xs text-slate-500 mt-1">
+              <p className="text-xs text-[#374151] mt-1">
                 This hides the application from active lists. Approver and admin can still view it in the audit log.
               </p>
             </div>

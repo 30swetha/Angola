@@ -1,5 +1,4 @@
 import React from 'react';
-import { getScoreBandColors } from '../lib/scoring';
 
 export type StatusVariant = 'success' | 'warn' | 'danger' | 'neutral' | 'navy';
 
@@ -18,16 +17,20 @@ export interface ScoreChipProps {
 }
 
 export const ScoreChip: React.FC<ScoreChipProps> = ({ score, label, className = '' }) => {
-  const colors = getScoreBandColors(score);
+  const val = Number.isFinite(score) ? score : 0;
+  const isCritical = val >= 0.6;
+  const isElevated = !isCritical && val >= 0.35;
+  const bg = isCritical ? '#FEE2E2' : isElevated ? '#FEF5E7' : '#EBF7EE';
+  const text = isCritical ? '#B3261E' : isElevated ? '#B26A00' : '#2E7D4F';
   return (
     <span
       className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-bold shadow-xs ${className}`}
       style={{
-        backgroundColor: colors.bg,
-        color: colors.text,
+        backgroundColor: bg,
+        color: text,
       }}
     >
-      <span>{score}</span>
+      <span>{val <= 1 ? val.toFixed(3) : val}</span>
       {label && <span className="font-sans font-medium text-[11px]">&bull; {label}</span>}
     </span>
   );
@@ -82,7 +85,7 @@ export const StatusChip: React.FC<StatusChipProps> = ({
   const variantStyles: Record<StatusVariant, string> = {
     success: 'bg-[#EBF7EE] text-[#2E7D4F] border-[#A8DBB8]',
     warn: 'bg-[#FEF5E7] text-[#B26A00] border-[#FAD89E]',
-    danger: 'bg-[#FDF2F2] text-[#B3261E] border-[#F8B4B4]',
+    danger: 'bg-[#FEE2E2] text-[#B3261E] border-[#F8B4B4]',
     neutral: 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]',
     navy: 'bg-[#EAEFF5] text-[#1F3A5F] border-[#B9CADA]',
   };

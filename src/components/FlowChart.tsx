@@ -83,25 +83,25 @@ export const FlowChart: React.FC<FlowChartProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-bold text-navy uppercase tracking-wider flex items-center gap-1.5 mr-2">
             <Sparkles className="w-4 h-4 text-orange" />
-            Test Personas:
+            Segment Presets:
           </span>
           <button
             onClick={() => loadPreset('S1')}
             className="px-3 py-1.5 rounded-md text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:border-orange hover:text-orange transition-colors shadow-xs"
           >
-            João (S1 Cash-Only)
+            S1: Feature Phone Cash-Only
           </button>
           <button
             onClick={() => loadPreset('S3')}
             className="px-3 py-1.5 rounded-md text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:border-orange hover:text-orange transition-colors shadow-xs"
           >
-            Esperança (S3 Wallet App)
+            S3: Smartphone Wallet App
           </button>
           <button
             onClick={() => loadPreset('S7')}
             className="px-3 py-1.5 rounded-md text-xs font-semibold bg-white border border-slate-300 text-slate-700 hover:border-orange hover:text-orange transition-colors shadow-xs"
           >
-            Dr. Paulo (S7 Salaried)
+            S7: Banked Salaried User
           </button>
           <button
             onClick={handleReset}

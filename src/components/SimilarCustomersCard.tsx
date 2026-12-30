@@ -44,9 +44,10 @@ export const SimilarCustomersCard: React.FC<{ application: LoanApplication }> = 
           wallet_level: application.evaluation?.segment_code === 'S8' ? 3 : 2,
         };
 
+        const { getAuthHeaders } = await import('../lib/authClient');
         const res = await fetch('/api/ml/similar', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
           body: JSON.stringify(features),
         });
 

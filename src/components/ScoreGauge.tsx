@@ -1,37 +1,32 @@
 import React from 'react';
-import { getScoreBandColors } from '../lib/scoring';
 
 interface ScoreGaugeProps {
-  score: number; // 300 .. 900
+  score: number; // ML Anomaly Score in [0.0, 1.0]
   bandLabel?: string;
   size?: number;
   className?: string;
+  fraudFlag?: boolean;
 }
 
 export const ScoreGauge: React.FC<ScoreGaugeProps> = ({
   score,
   bandLabel,
-  size = 230,
+  size = 210,
   className = '',
+  fraudFlag,
 }) => {
-  // Clamp score between 300 and 900
-  const clampedScore = Math.max(300, Math.min(900, score));
-
-  // Percentage from 300 to 900
-  const normalizedPct = (clampedScore - 300) / (900 - 300);
-
-  // Semicircle arc parameters
+  const clamped = Math.max(0, Math.min(1, Number.isFinite(score) ? score : 0));
   const strokeWidth = 14;
   const radius = (size - strokeWidth * 2) / 2;
   const arcLength = Math.PI * radius;
-  const strokeDashoffset = arcLength - normalizedPct * arcLength;
+  const strokeDashoffset = arcLength - clamped * arcLength;
 
-  // Determine color based on score band (Change Request v3)
-  // >= 700: Dark Green #157A4B
-  // 600-699: Light Green #8BD3A8 with dark text #0F4A2C
-  // < 600: Red #C8372D
-  const bandColors = getScoreBandColors(clampedScore);
-  const scoreTextColor = clampedScore >= 600 && clampedScore < 700 ? '#0F4A2C' : bandColors.bg;
+  const isCritical = fraudFlag || clamped >= 0.6;
+  const isElevated = !isCritical && clamped >= 0.35;
+
+  const color = isCritical ? '#DC2626' : isElevated ? '#EA580C' : '#15803D';
+  const badgeTextColor = '#FFFFFF';
+  const label = bandLabel || (isCritical ? 'High Anomaly' : isElevated ? 'Elevated Risk' : 'Normal Profile');
 
   return (
     <div className={`flex flex-col items-center justify-center ${className}`}>
@@ -42,53 +37,46 @@ export const ScoreGauge: React.FC<ScoreGaugeProps> = ({
           viewBox={`0 0 ${size} ${size / 2 + strokeWidth}`}
           className="overflow-visible"
         >
-          {/* Background Track Arc */}
           <path
             d={`M ${strokeWidth} ${size / 2} A ${radius} ${radius} 0 0 1 ${size - strokeWidth} ${size / 2}`}
             fill="none"
-            stroke="#F1F5F9"
+            stroke="#EFE6DD"
             strokeWidth={strokeWidth}
             strokeLinecap="round"
           />
-
-          {/* Active Colored Arc */}
           <path
             d={`M ${strokeWidth} ${size / 2} A ${radius} ${radius} 0 0 1 ${size - strokeWidth} ${size / 2}`}
             fill="none"
-            stroke={bandColors.bg}
+            stroke={color}
             strokeWidth={strokeWidth}
             strokeDasharray={arcLength}
             strokeDashoffset={strokeDashoffset}
             strokeLinecap="round"
-            className="transition-all duration-1000 ease-out"
+            className="transition-all duration-700 ease-out"
           />
         </svg>
 
-        {/* Inside Arc: Score Number & Status Badge with Clean Breathing Room */}
-        <div className="absolute inset-x-0 top-6 flex flex-col items-center justify-start text-center pointer-events-none">
-          <span className="text-3xl font-black font-mono tracking-tight" style={{ color: scoreTextColor }}>
-            {clampedScore}
+        <div className="absolute inset-x-0 top-5 flex flex-col items-center justify-start text-center pointer-events-none">
+          <span className="text-2xl font-black font-mono tracking-tight" style={{ color }}>
+            {clamped.toFixed(3)}
           </span>
-          {bandLabel && (
-            <span
-              className="mt-1.5 px-3 py-0.5 rounded-full text-[11px] font-extrabold shadow-xs"
-              style={{ backgroundColor: bandColors.bg, color: bandColors.text }}
-            >
-              {bandLabel}
-            </span>
-          )}
+          <span
+            className="mt-1 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold shadow-xs"
+            style={{ backgroundColor: color, color: badgeTextColor }}
+          >
+            {label}
+          </span>
         </div>
       </div>
 
-      {/* Outside Arc: Dedicated Label & Min/Mid/Max Scale - ZERO OVERLAP */}
       <div className="w-full flex flex-col items-center gap-1 mt-1">
-        <span className="text-[11px] font-extrabold text-slate-500 uppercase tracking-wider">
-          Proxy Credit Score
+        <span className="text-[11px] font-bold text-[#111827] uppercase tracking-wider">
+          ML Anomaly Score
         </span>
-        <div className="w-full flex justify-between px-3 text-xs font-mono font-semibold text-slate-400">
-          <span>300 (Min)</span>
-          <span className="text-slate-300">600</span>
-          <span>900 (Max)</span>
+        <div className="w-full flex justify-between px-3 text-[11px] font-mono font-semibold text-[#374151]">
+          <span>0.00 (Safe)</span>
+          <span>0.50</span>
+          <span>1.00 (Flag)</span>
         </div>
       </div>
     </div>

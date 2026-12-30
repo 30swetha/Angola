@@ -15,6 +15,7 @@ import {
 } from '../data/seedData';
 import { PointRule, DEFAULT_POINT_RULES } from './scoring';
 import { addAuditLogEntry } from './loans';
+import { syncApi } from './syncClient';
 
 const STORAGE_KEY_FLAGS = 'unitel_credit_flags_v1';
 const STORAGE_KEY_WEIGHTS = 'unitel_credit_weights_v1';
@@ -57,6 +58,7 @@ export function getStoredFeatureFlags(): FeatureFlags {
 
 export function saveFeatureFlags(flags: FeatureFlags, actor: string = 'Eng. Carlos Neto (Admin)'): void {
   safeSetItem(STORAGE_KEY_FLAGS, JSON.stringify(flags));
+  syncApi.saveConfigKey('feature_flags', flags);
   addAuditLogEntry({
     id: Date.now(),
     at: new Date().toISOString(),
@@ -150,6 +152,8 @@ export function saveNewConfigVersion(
     config_version_id: newVersionId,
   }));
   safeSetItem(STORAGE_KEY_WEIGHTS, JSON.stringify(updatedWeights));
+  syncApi.saveConfigKey('config_versions', versions);
+  syncApi.saveConfigKey('weights', updatedWeights);
 
   // Log in Audit Log
   addAuditLogEntry({
@@ -191,6 +195,7 @@ export function getStoredEquipment(): Equipment[] {
 
 export function saveEquipmentCatalog(catalog: Equipment[], actor: string = 'Eng. Carlos Neto (Admin)'): void {
   safeSetItem(STORAGE_KEY_EQUIPMENT, JSON.stringify(catalog));
+  catalog.forEach((eq) => syncApi.upsertEquipmentItem(eq as unknown as Record<string, unknown>));
   addAuditLogEntry({
     id: Date.now(),
     at: new Date().toISOString(),
@@ -226,12 +231,23 @@ export function deleteCustomEquipment(
 ): Equipment[] {
   const current = getStoredEquipment();
   const updated = current.filter((eq) => eq.id !== id);
-  saveEquipmentCatalog(updated, actor);
+  safeSetItem(STORAGE_KEY_EQUIPMENT, JSON.stringify(updated));
+  syncApi.deleteEquipmentItem(id);
+  addAuditLogEntry({
+    id: Date.now(),
+    at: new Date().toISOString(),
+    actor_name: actor,
+    action: 'update_equipment_catalog',
+    entity: 'equipment',
+    entity_id: id,
+    details: { items_count: updated.length, deleted_id: id },
+  });
   return updated;
 }
 
 export function resetEquipmentCatalogToDefault(actor: string = 'Eng. Carlos Neto (Admin)'): Equipment[] {
   safeSetItem(STORAGE_KEY_EQUIPMENT, JSON.stringify(DEFAULT_EQUIPMENT));
+  DEFAULT_EQUIPMENT.forEach((eq) => syncApi.upsertEquipmentItem(eq as unknown as Record<string, unknown>));
   addAuditLogEntry({
     id: Date.now(),
     at: new Date().toISOString(),
@@ -262,6 +278,7 @@ export function savePointRules(
   actor: string = 'Eng. Carlos Neto (Admin)'
 ): void {
   safeSetItem(STORAGE_KEY_POINT_RULES, JSON.stringify(rules));
+  syncApi.saveConfigKey('point_rules', rules);
   addAuditLogEntry({
     id: Date.now(),
     at: new Date().toISOString(),
@@ -278,6 +295,7 @@ export function savePointRules(
 
 export function resetPointRulesToDefault(actor: string = 'Eng. Carlos Neto (Admin)'): Record<string, PointRule[]> {
   safeSetItem(STORAGE_KEY_POINT_RULES, JSON.stringify(DEFAULT_POINT_RULES));
+  syncApi.saveConfigKey('point_rules', DEFAULT_POINT_RULES);
   addAuditLogEntry({
     id: Date.now(),
     at: new Date().toISOString(),
@@ -345,6 +363,7 @@ export function saveScoringConfig(
     updated_by: actor,
   };
   safeSetItem(STORAGE_KEY_SCORING_CONFIG, JSON.stringify(updated));
+  syncApi.saveConfigKey('scoring_config', updated);
 
   // Log in immutable audit trail
   addAuditLogEntry({
@@ -365,6 +384,7 @@ export function saveScoringConfig(
 
 export function resetScoringConfigToDefault(actor: string = 'Eng. Carlos Neto (Admin)'): ScoringConfiguration {
   safeSetItem(STORAGE_KEY_SCORING_CONFIG, JSON.stringify(DEFAULT_SCORING_CONFIG));
+  syncApi.saveConfigKey('scoring_config', DEFAULT_SCORING_CONFIG);
   addAuditLogEntry({
     id: Date.now(),
     at: new Date().toISOString(),

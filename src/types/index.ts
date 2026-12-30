@@ -1,4 +1,4 @@
-export type AppRole = 'applicant' | 'approver' | 'admin';
+export type AppRole = 'front_desk' | 'approver' | 'admin';
 
 export type ParamRole =
   | 'main'
@@ -26,9 +26,13 @@ export type SegmentCode =
 
 export interface Profile {
   id: string;
+  user_id?: string;
+  username?: string;
   full_name: string;
   role: AppRole;
+  is_active?: boolean;
   created_at?: string;
+  last_login_at?: string | null;
 }
 
 export interface ConfigVersion {

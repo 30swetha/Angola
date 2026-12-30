@@ -34,7 +34,7 @@ export const AiStatusCard: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/ai/health');
+      const res = await fetch('/api/ml/ai/health');
       if (!res.ok) {
         throw new Error(`Failed to fetch AI health (HTTP ${res.status})`);
       }

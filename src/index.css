@@ -3,18 +3,110 @@
 @tailwind utilities;
 
 @layer base {
+  /* =========================================================================
+   * SINGLE SOURCE OF TRUTH — Warm Orange & Peach Wave Theme
+   * Matches reference screenshot with slightly darker edge/top fades.
+   * Edit values here to re-theme the entire application.
+   * ========================================================================= */
   :root {
-    --color-orange: #F26B1D;
-    --color-orange-btn: #D14F00;
-    --color-orange-btn-hover: #B84400;
-    --color-yellow: #FFB703;
-    --color-ink: #1F2430;
-    --color-teal: #14808A;
-    --color-green: #22A06B;
-    --color-red: #C8372D;
-    --color-cream: #FFF7EC;
-    --color-peach: #FFE8D1;
-    --color-card: #FFFFFF;
+    /* Core Theme Palette */
+    --theme-orange-deep: #8F2A03;
+    --theme-orange-dark: #B93A06;
+    --theme-orange-bright: #EA580C;
+    --theme-orange-glow: #F97316;
+    --theme-orange-soft: #FDBA74;
+    --theme-peach: #FFD9B8;
+    --theme-peach-strip: #FFE7D1;
+    --theme-peach-pale: #FFF1E4;
+    --theme-card: #FFF8F3;
+    --theme-card-top: #FFFCF9;
+    --theme-input-bg: #FFFBF7;
+    --theme-border: #FFD7B5;
+    --theme-border-strong: #F6BE8F;
+    --theme-ink: #111827;
+    --theme-text-muted: #4B5563;
+    --theme-white: #FFFFFF;
+
+    /* Semantic Aliases consumed by Tailwind & Components */
+    --color-orange: var(--theme-orange-bright);
+    --color-orange-btn: var(--theme-orange-dark);
+    --color-orange-btn-hover: var(--theme-orange-deep);
+    --color-orange-soft: var(--theme-peach-strip);
+    --color-yellow: #CA8A04;
+    --color-ink: var(--theme-ink);
+    --color-text-muted: var(--theme-text-muted);
+    --color-teal: #0369A1;
+    --color-green: #15803D;
+    --color-red: #DC2626;
+    --color-cream: var(--theme-card);
+    --color-peach: var(--theme-peach);
+    --color-card: var(--theme-card);
+    --color-border-warm: var(--theme-border);
+
+    /* Distinct Status Colors */
+    --status-success: #15803D;
+    --status-success-bg: #DCFCE7;
+    --status-success-border: #86EFAC;
+    --status-warning: #B45309;
+    --status-warning-bg: #FEF3C7;
+    --status-warning-border: #FCD34D;
+    --status-error: #DC2626;
+    --status-error-bg: #FEE2E2;
+    --status-error-border: #FCA5A5;
+    --status-info: #0369A1;
+    --status-info-bg: #E0F2FE;
+    --status-info-border: #7DD3FC;
+
+    /* Smooth Gradients (slightly darker orange-to-peach-to-cream fades) */
+    --theme-gradient-page: linear-gradient(
+      180deg,
+      #A83405 0px,
+      #C94609 38px,
+      #EA6217 82px,
+      #F59958 148px,
+      #FCC493 230px,
+      #FFD9B8 340px,
+      #FFEAD6 520px,
+      #FFF4EA 760px,
+      #FFF8F3 100%
+    );
+    --theme-gradient-header: linear-gradient(
+      105deg,
+      #9E2F04 0%,
+      #B93A06 34%,
+      #D84D09 68%,
+      #EA580C 100%
+    );
+    --theme-gradient-sidebar: linear-gradient(
+      180deg,
+      #9E2F04 0%,
+      #B93A06 20%,
+      #EA580C 42%,
+      #FFD9B8 76%,
+      #FFF8F3 100%
+    );
+    --theme-gradient-btn: linear-gradient(135deg, #B93A06 0%, #EA580C 100%);
+    --theme-gradient-btn-hover: linear-gradient(135deg, #8F2A03 0%, #C2410C 100%);
+    --theme-gradient-card: linear-gradient(180deg, #FFFCF9 0%, #FFF8F3 100%);
+    --theme-gradient-strip: linear-gradient(90deg, #FFE6CE 0%, #FFEFDF 75%, #FFF8F3 100%);
+    --theme-gradient-hero: linear-gradient(
+      150deg,
+      #9E2F04 0%,
+      #B93A06 18%,
+      #EA580C 40%,
+      #FBB179 68%,
+      #FFD9B8 85%,
+      #FFF8F3 100%
+    );
+    --theme-shadow-card: 0 12px 32px -14px rgba(185, 58, 6, 0.18), 0 2px 8px -2px rgba(185, 58, 6, 0.06);
+    --theme-shadow-card-hover: 0 18px 38px -14px rgba(185, 58, 6, 0.26), 0 4px 12px -2px rgba(185, 58, 6, 0.10);
+    --theme-shadow-btn: 0 8px 20px -6px rgba(185, 58, 6, 0.52);
+    --theme-shadow-btn-hover: 0 12px 26px -6px rgba(143, 42, 3, 0.58);
+  }
+
+  html {
+    overflow-y: scroll;
+    scrollbar-gutter: stable;
   }
 
   html,
@@ -25,10 +117,11 @@
   }
 
   body {
-    background: linear-gradient(135deg, #FFF7EC 0%, #FFF3E5 50%, #FFE8D1 100%);
+    background: var(--theme-gradient-page);
     background-attachment: fixed;
-    color: #1F2430;
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
+    background-repeat: no-repeat;
+    color: var(--theme-ink);
+    font-family: 'Nunito', 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif !important;
     margin: 0;
     padding: 0;
     min-height: 100vh;
@@ -42,7 +135,7 @@
   select,
   textarea,
   optgroup {
-    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Nunito', 'Poppins', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   }
 
   h1,
@@ -51,145 +144,236 @@
   h4,
   h5,
   h6 {
-    font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important;
-    color: #1F2430;
+    font-family: 'Poppins', 'Nunito', system-ui, sans-serif !important;
+    color: var(--theme-ink);
+    letter-spacing: -0.015em;
+  }
+
+  a {
+    color: inherit;
   }
 
   label {
-    font-family: 'Plus Jakarta Sans', system-ui, sans-serif !important;
-    color: #1F2430;
-    font-weight: 600;
+    font-family: 'Nunito', 'Poppins', system-ui, sans-serif !important;
+    color: var(--theme-ink);
+    font-weight: 700;
   }
 }
 
-/* Page Gradient Header Strip (Orange to Yellow) */
-.page-header-strip {
-  background: linear-gradient(90deg, #F26B1D 0%, #FFB703 100%);
-  color: #FFFFFF;
-  border-radius: 1rem;
-  padding: 1rem 1.25rem;
-  box-shadow: 0 4px 15px rgba(242, 107, 29, 0.2);
+/* Flowing Wave Orange Header */
+.header-wave-shell {
+  background: var(--theme-gradient-header);
+  color: var(--theme-white);
+  box-shadow: 0 14px 36px -14px rgba(143, 42, 3, 0.45);
 }
 
-/* Card 16px radius, thick vibrant orange outline border */
+.nav-pill-float {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.2s ease,
+    box-shadow 0.2s ease,
+    color 0.2s ease;
+}
+
+.nav-pill-float:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 6px 16px -6px rgba(143, 42, 3, 0.44);
+}
+
+.nav-pill-active {
+  background-color: var(--theme-white);
+  color: var(--theme-orange-dark);
+  border-radius: 9999px;
+  box-shadow: 0 6px 18px -6px rgba(143, 42, 3, 0.48);
+  transform: translateY(-1px);
+}
+
+.dropdown-float {
+  background: rgba(255, 248, 243, 0.98);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  border: 1px solid var(--theme-border);
+  box-shadow: 0 20px 44px -14px rgba(143, 42, 3, 0.28), 0 4px 12px -4px rgba(185, 58, 6, 0.14);
+  animation: dropdownFloatIn 0.18s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+@keyframes dropdownFloatIn {
+  0% {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Bold Uppercase Orange Section Strip on Light Peach Background */
+.section-strip {
+  background: var(--theme-gradient-strip);
+  color: var(--theme-orange-dark);
+  border: 1px solid var(--theme-border);
+  border-radius: 0.75rem;
+  padding: 0.45rem 0.9rem;
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+}
+
+/* Page Header Card */
+.page-header-strip {
+  background: var(--theme-gradient-card);
+  color: var(--theme-ink);
+  border: 1px solid var(--theme-border);
+  border-radius: 20px;
+  padding: 1.2rem 1.45rem;
+  box-shadow: var(--theme-shadow-card);
+  position: relative;
+  overflow: hidden;
+}
+
+/* Off-white #FFF8F3 Cards with 20px Rounded Corners & Thin Peach Border */
 .card-warm,
 .card-base,
 .card-tile {
-  background-color: #FFFFFF;
-  border: 2px solid #F26B1D !important;
-  border-radius: 1rem;
-  /* 16px */
-  box-shadow: 0 4px 16px rgba(242, 107, 29, 0.10);
-  transition: transform 0.2s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+  background: var(--theme-gradient-card);
+  border: 1px solid var(--theme-border);
+  border-radius: 20px;
+  box-shadow: var(--theme-shadow-card);
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.25s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.25s ease;
 }
 
 .card-warm:hover,
 .card-base:hover,
 .card-tile:hover {
-  border-color: #D14F00 !important;
-  box-shadow: 0 8px 24px rgba(242, 107, 29, 0.20);
+  border-color: var(--theme-border-strong);
+  box-shadow: var(--theme-shadow-card-hover);
+  transform: translateY(-2px);
 }
 
-/* Thick Orange Outline Tile Card */
 .tile-black-border,
 .tile-orange-border {
-  border: 2px solid #F26B1D !important;
+  border: 1px solid var(--theme-border) !important;
 }
 
-/* Form Controls with visible orange focus */
+/* Tables across app: crisp peach headers & subtle row dividers */
+table thead tr {
+  background: var(--theme-gradient-strip);
+}
+table thead th {
+  color: var(--theme-orange-dark);
+  border-bottom: 1px solid var(--theme-border);
+}
+table tbody tr {
+  border-bottom-color: var(--theme-peach-strip);
+}
+table tbody tr:hover {
+  background-color: var(--theme-peach-pale);
+}
+
+/* Cream Inputs, 12px Radius, Peach Border, Orange Focus Ring */
 .input-base {
   width: 100%;
-  background-color: #FFFFFF;
-  border: 1.5px solid #CBD5E1;
-  border-radius: 0.625rem;
-  padding: 0.5rem 0.75rem;
+  background-color: var(--theme-input-bg);
+  border: 1px solid var(--theme-border);
+  border-radius: 12px;
+  padding: 0.58rem 0.9rem;
   font-size: 0.875rem;
   line-height: 1.25rem;
-  color: #1F2430;
+  color: var(--theme-ink);
+  font-weight: 600;
+  box-shadow: inset 0 1px 2px rgba(185, 58, 6, 0.04);
+  transition: all 0.18s ease-in-out;
+}
+
+.input-base::placeholder {
+  color: #9CA3AF;
   font-weight: 500;
-  box-shadow: 0 1px 2px 0 rgba(31, 36, 48, 0.04);
-  transition: all 0.15s ease-in-out;
 }
 
 .input-base:hover {
-  border-color: #94A3B8;
+  border-color: var(--theme-border-strong);
 }
 
 .input-base:focus,
 .input-base:focus-within {
   outline: none;
-  border-color: #F26B1D;
-  box-shadow: 0 0 0 3px rgba(242, 107, 29, 0.2);
+  background-color: var(--theme-white);
+  border-color: var(--theme-orange-bright);
+  box-shadow: 0 0 0 3px rgba(234, 88, 12, 0.22);
 }
 
 .input-base:disabled {
-  background-color: #F8FAFC;
-  border-color: #E2E8F0;
-  color: #94A3B8;
+  background-color: var(--theme-peach-pale);
+  border-color: var(--theme-border);
+  color: #6B7280;
   cursor: not-allowed;
 }
 
 select.input-base {
   appearance: none;
-  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231F2430' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
+  background-image: url("data:image/svg+xml;charset=UTF-8,%3csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23B93A06' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3e%3cpolyline points='6 9 12 15 18 9'%3e%3c/polyline%3e%3c/svg%3e");
   background-repeat: no-repeat;
   background-position: right 0.75rem center;
-  background-size: 1.15rem;
+  background-size: 1.1rem;
   padding-right: 2.25rem;
   cursor: pointer;
 }
 
 input[type="date"].input-base {
-  min-height: 38px;
+  min-height: 40px;
   cursor: pointer;
 }
 
 textarea.input-base {
-  min-height: 70px;
+  min-height: 76px;
   resize: vertical;
 }
 
-/* Primary Button with Unitel Orange #D14F00 passing WCAG contrast with white text */
+/* Primary Buttons — Orange Gradient, Rounded Pill Shape, White Text */
 .btn-primary,
 .btn-orange {
-  background-color: #D14F00;
-  color: #FFFFFF;
-  font-family: 'Plus Jakarta Sans', sans-serif;
-  font-weight: 700;
-  border-radius: 0.625rem;
-  padding: 0.5rem 1rem;
-  transition: all 0.15s ease-in-out;
-  box-shadow: 0 2px 6px rgba(209, 79, 0, 0.25);
+  background: var(--theme-gradient-btn);
+  color: var(--theme-white);
+  font-family: 'Poppins', 'Nunito', sans-serif;
+  font-weight: 600;
+  border-radius: 9999px;
+  padding: 0.6rem 1.3rem;
+  transition: all 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  box-shadow: var(--theme-shadow-btn);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 0.5rem;
-  border: 1px solid #B84400;
+  border: 1px solid rgba(143, 42, 3, 0.25);
   cursor: pointer;
 }
 
 .btn-primary:hover,
 .btn-orange:hover {
-  background-color: #B84400;
-  box-shadow: 0 4px 12px rgba(209, 79, 0, 0.35);
+  background: var(--theme-gradient-btn-hover);
+  box-shadow: var(--theme-shadow-btn-hover);
   transform: translateY(-1px);
 }
 
 .btn-primary:active,
 .btn-orange:active {
-  transform: translateY(0);
+  transform: translateY(0) scale(0.99);
 }
 
-.btn-secondary {
-  background-color: #FFFFFF;
-  color: #1F2430;
-  font-family: 'Plus Jakarta Sans', sans-serif;
+.btn-secondary,
+.btn-outline {
+  background-color: var(--theme-card);
+  color: var(--theme-orange-dark);
+  font-family: 'Poppins', 'Nunito', sans-serif;
   font-weight: 600;
-  border: 1.5px solid #FED7AA;
-  border-radius: 0.625rem;
-  padding: 0.5rem 1rem;
-  transition: all 0.15s ease-in-out;
-  box-shadow: 0 1px 3px rgba(31, 36, 48, 0.05);
+  border: 1px solid var(--theme-border);
+  border-radius: 9999px;
+  padding: 0.55rem 1.25rem;
+  transition: all 0.2s ease-in-out;
+  box-shadow: 0 2px 8px rgba(185, 58, 6, 0.08);
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -197,28 +381,89 @@ textarea.input-base {
   cursor: pointer;
 }
 
-.btn-secondary:hover {
-  background-color: #FFF7EC;
-  border-color: #F26B1D;
-  color: #D14F00;
+.btn-secondary:hover,
+.btn-outline:hover {
+  background-color: var(--theme-peach-strip);
+  border-color: var(--theme-orange-bright);
+  color: var(--theme-orange-deep);
 }
 
 .badge-warm {
-  background-color: #FFE8D1;
-  color: #D14F00;
-  border: 1px solid #FED7AA;
+  background-color: var(--theme-peach-pale);
+  color: var(--theme-orange-dark);
+  border: 1px solid var(--theme-border);
   font-weight: 700;
   border-radius: 9999px;
-  padding: 0.125rem 0.625rem;
+  padding: 0.18rem 0.72rem;
   font-size: 0.75rem;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
 }
 
+/* Floating Assistant Pill */
+.assistant-fab {
+  background: var(--theme-gradient-btn);
+  color: var(--theme-white);
+  border-radius: 9999px;
+  box-shadow: 0 12px 30px -6px rgba(185, 58, 6, 0.55), 0 4px 12px -2px rgba(234, 88, 12, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.22s ease;
+}
+
+.assistant-fab:hover {
+  background: var(--theme-gradient-btn-hover);
+  box-shadow: 0 16px 36px -6px rgba(143, 42, 3, 0.62);
+  transform: translateY(-2px);
+}
+
+/* Smooth Motion Keyframes */
+@keyframes pageFadeIn {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes floatSlow {
+
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes dashFlow {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.animate-page-enter {
+  animation: pageFadeIn 0.35s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-float-slow {
+  animation: floatSlow 5.5s ease-in-out infinite;
+}
+
+.dash-flow {
+  animation: dashFlow 2.6s linear infinite;
+}
+
 /* Accessible focus ring */
 *:focus-visible {
-  outline: 2px solid #F26B1D;
+  outline: 2px solid var(--theme-orange-bright);
   outline-offset: 2px;
 }
 
@@ -242,25 +487,26 @@ textarea.input-base {
 }
 
 ::-webkit-scrollbar-track {
-  background: #FFF7EC;
+  background: var(--theme-peach-pale);
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #FED7AA;
-  border-radius: 3px;
+  background: var(--theme-border-strong);
+  border-radius: 999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #F26B1D;
+  background: var(--theme-orange-dark);
 }
 
-/* Clean Warm Sidebar */
+/* Orange-Gradient Sidebar */
 .sidebar-clean {
-  background-color: #FFFFFF !important;
-  color: #1F2430 !important;
+  background: var(--theme-gradient-sidebar) !important;
+  color: var(--theme-ink) !important;
+  border-right: 1px solid var(--theme-border) !important;
 }
 
-/* Dual-Tone Orange Progress Range Slider */
+/* Smooth Progress Range Slider */
 .slider-orange {
   -webkit-appearance: none;
   appearance: none;
@@ -278,37 +524,62 @@ textarea.input-base {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #F26B1D;
-  border: 2.5px solid #FFFFFF;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25), 0 0 0 1px rgba(242, 107, 29, 0.2);
+  background: var(--theme-orange-dark);
+  border: 2.5px solid var(--theme-white);
+  box-shadow: 0 2px 6px rgba(143, 42, 3, 0.35), 0 0 0 1px rgba(234, 88, 12, 0.35);
   cursor: pointer;
-  transition: transform 0.1s ease, box-shadow 0.1s ease;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
 }
 
 .slider-orange::-webkit-slider-thumb:hover {
   transform: scale(1.15);
-  box-shadow: 0 2px 8px rgba(242, 107, 29, 0.4), 0 0 0 2px rgba(242, 107, 29, 0.3);
+  box-shadow: 0 4px 12px rgba(185, 58, 6, 0.45);
 }
 
 .slider-orange::-webkit-slider-thumb:active {
-  transform: scale(1.25);
-  box-shadow: 0 2px 10px rgba(242, 107, 29, 0.5), 0 0 0 4px rgba(242, 107, 29, 0.25);
+  transform: scale(1.2);
 }
 
 .slider-orange::-moz-range-thumb {
   width: 18px;
   height: 18px;
   border-radius: 50%;
-  background: #F26B1D;
-  border: 2.5px solid #FFFFFF;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  background: var(--theme-orange-dark);
+  border: 2.5px solid var(--theme-white);
+  box-shadow: 0 2px 6px rgba(143, 42, 3, 0.35);
   cursor: pointer;
 }
 
 .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
+
 .no-scrollbar {
   -ms-overflow-style: none;
   scrollbar-width: none;
+}
+
+@layer utilities {
+  /* Orange gradient contrast for white-text buttons & pills everywhere */
+  .bg-orange.text-white,
+  .bg-orange-btn.text-white {
+    background-color: var(--theme-orange-dark);
+    background-image: var(--theme-gradient-btn);
+  }
+
+  .bg-orange.text-white:hover,
+  .bg-orange-btn.text-white:hover,
+  .hover\:bg-orange-btn:hover {
+    background-color: var(--theme-orange-deep);
+    background-image: var(--theme-gradient-btn-hover);
+  }
+
+  .link-theme {
+    color: var(--theme-orange-dark);
+    transition: color 0.15s ease;
+  }
+  .link-theme:hover {
+    color: var(--theme-orange-deep);
+    text-decoration: underline;
+  }
 }

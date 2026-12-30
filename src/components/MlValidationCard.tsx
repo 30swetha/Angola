@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Cpu, CheckCircle2, AlertTriangle, Layers, Activity } from 'lucide-react';
+import { getAuthHeaders } from '../lib/authClient';
 
 export interface MLValidationMetrics {
   agreement_pct: number;
@@ -25,7 +26,9 @@ export const MlValidationCard: React.FC = () => {
 
   const fetchValidation = async () => {
     try {
-      const res = await fetch('/api/ml/validation');
+      const res = await fetch('/api/ml/validation', {
+        headers: { ...getAuthHeaders() },
+      });
       if (!res.ok) {
         setIsOffline(true);
         setMetrics(null);

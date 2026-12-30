@@ -9,7 +9,6 @@ import {
   LimitTableEntry,
   OverlayRule,
   Equipment,
-  Customer,
   FeatureFlags,
 } from '../types';
 
@@ -1267,78 +1266,3 @@ export const DEFAULT_SEGMENT_PARAMETERS: Record<string, string[]> = {
     'utility_bills_paid', 'nif_standing'
   ],
 };
-
-export const SAMPLE_CUSTOMERS: Customer[] = [
-  {
-    id: 'c-joao-s1',
-    full_name: 'João Manuel Baptista',
-    email: 'joao.baptista@gmail.com',
-    msisdn: '+244 923 000 001',
-    national_id_masked: '*******LA41',
-    date_of_birth: '1993-05-12',
-    sim_activation_date: '2021-04-10', // 36m tenure
-  },
-  {
-    id: 'c-esperanca-s3',
-    full_name: 'Esperança Teresa Domingos',
-    email: 'esperanca.domingos@gmail.com',
-    msisdn: '+244 931 000 002',
-    national_id_masked: '*******UE32',
-    date_of_birth: '1998-09-20',
-    sim_activation_date: '2022-09-15', // 24m tenure
-  },
-  {
-    id: 'c-paulo-s7',
-    full_name: 'Dr. Paulo Henrique Afonso',
-    email: 'paulo.afonso@gmail.com',
-    msisdn: '+244 945 000 003',
-    national_id_masked: '*******BA19',
-    date_of_birth: '1982-11-04',
-    sim_activation_date: '2019-01-20', // 48m tenure
-  },
-  {
-    id: 'c-mateus-low',
-    full_name: 'Mateus Kiala',
-    email: 'mateus.kiala@gmail.com',
-    msisdn: '+244 912 000 004',
-    national_id_masked: '*******MA88',
-    date_of_birth: '2003-02-14',
-    sim_activation_date: '2024-09-10', // 2m tenure (Starter cap / hold)
-  },
-  {
-    id: 'c-rosa-s8',
-    full_name: 'Rosa Maria Bernardo',
-    email: 'rosa.bernardo@gmail.com',
-    msisdn: '+244 924 555 005',
-    national_id_masked: '*******NE72',
-    date_of_birth: '1990-07-22',
-    sim_activation_date: '2020-03-14', // 42m tenure
-  },
-  {
-    id: 'c-alberto-s5',
-    full_name: 'Alberto Sebastião',
-    email: 'alberto.sebastiao@gmail.com',
-    msisdn: '+244 933 666 006',
-    national_id_masked: '*******KO44',
-    date_of_birth: '1986-12-05',
-    sim_activation_date: '2021-11-18', // 34m tenure
-  },
-  {
-    id: 'c-teresa-s6',
-    full_name: 'Teresa de Jesus Neto',
-    email: 'teresa.neto@gmail.com',
-    msisdn: '+244 946 777 007',
-    national_id_masked: '*******ZA81',
-    date_of_birth: '1995-04-18',
-    sim_activation_date: '2022-06-30', // 28m tenure
-  },
-  {
-    id: 'c-manuel-s2',
-    full_name: 'Manuel António da Silva',
-    email: 'manuel.silva@gmail.com',
-    msisdn: '+244 928 888 008',
-    national_id_masked: '*******LO19',
-    date_of_birth: '1991-08-30',
-    sim_activation_date: '2020-10-05', // 46m tenure
-  },
-];

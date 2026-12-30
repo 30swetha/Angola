@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { COPY } from '../copy/en';
 import {
   DEFAULT_SEGMENTS,
   DEFAULT_BLOCKS,
   DEFAULT_PARAMETERS,
 } from '../data/seedData';
+import { fetchFlowStatus, FlowStatusResponse } from '../lib/dataSources';
 import { SegmentCode } from '../types';
 import { FlowChart } from '../components/FlowChart';
 import { Heatmap } from '../components/Heatmap';
@@ -32,6 +33,13 @@ export const Segments: React.FC = () => {
   const [selectedSegmentCode, setSelectedSegmentCode] = useState<SegmentCode>('S1');
   const [activeFlowStep, setActiveFlowStep] = useState<number>(1);
   const [searchFilter, setSearchFilter] = useState<string>('');
+  const [flowStatus, setFlowStatus] = useState<FlowStatusResponse | null>(null);
+
+  useEffect(() => {
+    if (activeTab === 'flow') {
+      fetchFlowStatus().then(setFlowStatus).catch(() => setFlowStatus(null));
+    }
+  }, [activeTab]);
 
   const tabs = [
     { id: 'switches', label: 'Segment switches (Admin)', icon: Sliders },
@@ -83,30 +91,27 @@ export const Segments: React.FC = () => {
     },
     {
       step: 4,
-      title: 'Score & Confidence',
+      title: 'ML Anomaly & Forecasting',
       icon: Calculator,
-      shortDesc: 'Calculate 300–900 score on fixed 100-point model with Nil scoring and data confidence.',
+      shortDesc: 'Compute [0.0, 1.0] anomaly risk via Autoencoder + Isolation Forest & early-warning deltas.',
       details: [
-        'Parameter strengths (0..1) aggregate into weighted block strengths, multiplied by block points.',
-        'Nil Scoring: A block with no data or marked "Not available" earns 0 points and displays as Nil. Wallet switched off displays as Skipped. Block maximums remain fixed adding to 100.',
-        'Physical Assets Bonus: Declared house (+2), land title (+1), two-wheeler (+1), or car (+2) add up to +6 bonus points. "No" and "Skip" add 0 and never subtract.',
-        'Credit Score formula: round(300 + (totalPoints / 100) * 600), mapped into 5 risk bands (300 to 900).',
-        'Data Confidence: High (>=3 blocks, >=12m tenure), Medium (2 blocks or 6-12m), Low (1 block or <6m; caps limit at Starter).',
+        'Layer 1 (S1/S3/S5/S7/S8 telecom/wallet GMM+HDBSCAN) and Layer 2 (5 network/app usage-pattern segments) run unsupervised.',
+        'Autoencoder reconstruction error and Isolation Forest combine into a continuous Anomaly Score in [0.000, 1.000] plus top contributing feature reasons.',
+        'Self-supervised forecasting predicts app-engagement, network-quality, and spend deltas to surface early-warning flags.',
       ],
-      ruleNote: 'Base points sum is strictly invariant at 94. Total points capped at 100.',
+      ruleNote: 'Zero hardcoded rule thresholds: every segment and risk score is produced by trained ML models.',
     },
     {
       step: 5,
-      title: 'Credit Limit Engine',
+      title: 'PPO RL Credit Limit Engine',
       icon: ShieldCheck,
-      shortDesc: 'Apply lowest of Score tier limit, Income cap, and 30% EMI burden.',
+      shortDesc: 'Assign loan tier (HOLD_DECLINE to PREMIUM_EMI), Kz limit, and EMI term via RL policy.',
       details: [
-        'Score Band Baseline: Starter (50,000 Kz), Standard (150,000 Kz), Higher (400,000 Kz), Highest (1,000,000 Kz).',
-        'Income Band Cap: Caps the maximum financing amount based on declared or estimated monthly income (Band 1 to 6).',
-        'Starter Caps: Triggered if SIM tenure < 6 months, data confidence is Low, or customer belongs to S1 with tenure < 12 months.',
-        'SIM Swap Hold: A SIM replacement in the last 30 days triggers a hold for fraud review.',
+        'PPO agent observes both segment layers, anomaly risk, forecast deltas, and telecom/network features.',
+        'Action tiers: HOLD_DECLINE, STARTER_EMI (50,000 Kz), STANDARD_EMI (150,000 Kz), ENHANCED_EMI (400,000 Kz), PREMIUM_EMI (1,000,000 Kz).',
+        'Thin-file / low-confidence subscribers are flagged transparently without punitive bias.',
       ],
-      ruleNote: 'The final approved credit limit is strictly the lowest of all applicable constraints.',
+      ruleNote: 'All decisions and policy probabilities are logged to PostgreSQL loan_decisions and model_outputs.',
     },
     {
       step: 6,
@@ -143,7 +148,7 @@ export const Segments: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold text-navy">{COPY.nav.segments}</h1>
-            <p className="text-sm text-slate-500 mt-0.5">
+            <p className="text-sm text-[#374151] mt-0.5">
               Executive architectural explainer: 10 customer segments, 6 parameter blocks, and tailored scoring weights.
             </p>
           </div>
@@ -191,13 +196,41 @@ export const Segments: React.FC = () => {
       {/* Tab 1: Flow */}
       {activeTab === 'flow' && (
         <div className="space-y-6">
-          <div className="card-base p-6 border-2 border-orange rounded-xl bg-white space-y-6">
+          <div className="card-base p-6 border border-[#FFD7B5] rounded-xl bg-white space-y-6">
             <div>
               <h2 className="text-lg font-bold text-navy">The 6-Step Telecom Credit Scoring Flow</h2>
               <p className="text-xs text-slate-muted mt-1">
                 From subscriber walk-in and segment identification to tailored scoring, credit limit derivation, and equipment loan approval.
               </p>
             </div>
+
+            {/* Live Pipeline Telemetry Strip */}
+            {flowStatus && (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                <div className="p-3 rounded-xl bg-orange-50/70 border border-orange-200">
+                  <span className="text-[10px] font-bold uppercase text-orange-800 block">Generator</span>
+                  <span className="font-bold text-ink">
+                    {flowStatus.generator.is_running ? 'Streaming Live' : 'Idle'} ({flowStatus.generator.seconds_since_last_event ?? '—'}s ago)
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-[#374151] block">Network Events</span>
+                  <span className="font-mono font-bold text-ink">{flowStatus.database.total_network_events} rows</span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-[#374151] block">Feature Compute</span>
+                  <span className="font-mono font-bold text-ink">
+                    {flowStatus.stages.compute_features?.records_processed ?? 0} subscribers
+                  </span>
+                </div>
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                  <span className="text-[10px] font-bold uppercase text-[#374151] block">RL & Anomaly Scored</span>
+                  <span className="font-mono font-bold text-ink">
+                    {flowStatus.stages.rl_agent?.records_processed ?? 0} scored
+                  </span>
+                </div>
+              </div>
+            )}
 
             {/* Stepper Grid */}
             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -222,11 +255,11 @@ export const Segments: React.FC = () => {
                         >
                           {fs.step}
                         </span>
-                        <Icon className={`w-4 h-4 ${isCurrent ? 'text-orange' : 'text-slate-400'}`} />
+                        <Icon className={`w-4 h-4 ${isCurrent ? 'text-orange' : 'text-[#4B5563]'}`} />
                       </div>
                       <h4 className="text-xs font-bold text-navy leading-tight">{fs.title}</h4>
                     </div>
-                    <span className="text-[10px] text-slate-500 line-clamp-2 mt-1">
+                    <span className="text-[10px] text-[#374151] line-clamp-2 mt-1">
                       {fs.shortDesc}
                     </span>
                   </button>
@@ -254,7 +287,7 @@ export const Segments: React.FC = () => {
                   </div>
 
                   <div className="space-y-2">
-                    <h5 className="text-xs font-bold uppercase text-slate-500 tracking-wider">
+                    <h5 className="text-xs font-bold uppercase text-[#374151] tracking-wider">
                       Process Specifications & Business Rules
                     </h5>
                     <ul className="space-y-2">
@@ -284,7 +317,7 @@ export const Segments: React.FC = () => {
       {/* Tab 2: Find the Segment */}
       {activeTab === 'finder' && (
         <div className="space-y-6">
-          <div className="card-base p-6 border-2 border-orange rounded-xl bg-white space-y-4">
+          <div className="card-base p-6 border border-[#FFD7B5] rounded-xl bg-white space-y-4">
             <div>
               <h2 className="text-lg font-bold text-navy">Segment Decision Chain (Priority Tree)</h2>
               <p className="text-xs text-slate-muted mt-1">
@@ -303,7 +336,7 @@ export const Segments: React.FC = () => {
       {/* Tab 3: Blocks */}
       {activeTab === 'blocks' && (
         <div className="space-y-6">
-          <div className="card-base p-6 border-2 border-orange rounded-xl bg-white space-y-4">
+          <div className="card-base p-6 border border-[#FFD7B5] rounded-xl bg-white space-y-4">
             <div>
               <h2 className="text-lg font-bold text-navy">The 6 Parameter Blocks</h2>
               <p className="text-xs text-slate-muted mt-1">
@@ -318,7 +351,7 @@ export const Segments: React.FC = () => {
                 return (
                   <div
                     key={block.code}
-                    className="card-base p-5 border-2 border-orange rounded-xl bg-white hover:shadow-md transition-shadow space-y-3"
+                    className="card-base p-5 border border-[#FFD7B5] rounded-xl bg-white hover:shadow-md transition-shadow space-y-3"
                   >
                     <div className="flex items-center justify-between">
                       <BlockTag code={block.code} showName={true} className="text-xs py-1" />
@@ -336,7 +369,7 @@ export const Segments: React.FC = () => {
                     <div className="space-y-2 pt-1">
                       <div className="flex justify-between items-center text-xs font-semibold text-navy">
                         <span>Contained Parameters</span>
-                        <span className="font-mono text-slate-500">{blockParams.length} metrics</span>
+                        <span className="font-mono text-[#374151]">{blockParams.length} metrics</span>
                       </div>
 
                       <div className="max-h-48 overflow-y-auto space-y-1.5 pr-1">
@@ -348,7 +381,7 @@ export const Segments: React.FC = () => {
                             <span className="text-slate-700 truncate text-[11px]" title={param.help}>
                               {param.label}
                             </span>
-                            <span className="text-[9px] font-mono uppercase px-1 py-0.5 rounded bg-white border border-slate-200 text-slate-500 ml-1 shrink-0">
+                            <span className="text-[9px] font-mono uppercase px-1 py-0.5 rounded bg-white border border-slate-200 text-[#374151] ml-1 shrink-0">
                               {param.input}
                             </span>
                           </div>
@@ -366,7 +399,7 @@ export const Segments: React.FC = () => {
       {/* Tab 4: Matrix */}
       {activeTab === 'matrix' && (
         <div className="space-y-6">
-          <div className="card-base p-6 border-2 border-orange rounded-xl bg-white space-y-4">
+          <div className="card-base p-6 border border-[#FFD7B5] rounded-xl bg-white space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-lg font-bold text-navy">Segment Weight Matrix (Heatmap)</h2>
@@ -375,7 +408,7 @@ export const Segments: React.FC = () => {
                 </p>
               </div>
               <div className="flex items-center gap-2 text-xs">
-                <span className="text-slate-500">Legend:</span>
+                <span className="text-[#374151]">Legend:</span>
                 <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px]">0 pts (N/A)</span>
                 <span className="px-2 py-0.5 rounded bg-teal-100 text-teal-900 font-mono text-[10px]">1-25 pts</span>
                 <span className="px-2 py-0.5 rounded bg-orange/40 text-orange-dark font-mono text-[10px]">26-40 pts</span>
@@ -395,9 +428,9 @@ export const Segments: React.FC = () => {
       {activeTab === 'cards' && (
         <div className="space-y-6">
           {/* Search and Filter Bar */}
-          <div className="card-base p-4 border-2 border-orange rounded-xl bg-white flex flex-wrap items-center justify-between gap-4">
+          <div className="card-base p-4 border border-[#FFD7B5] rounded-xl bg-white flex flex-wrap items-center justify-between gap-4">
             <div className="relative flex-1 min-w-[240px] max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <Search className="w-4 h-4 text-[#4B5563] absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 placeholder="Search segment by name, code (e.g. S1), or keyword..."
@@ -406,7 +439,7 @@ export const Segments: React.FC = () => {
                 className="input-base pl-9 text-xs"
               />
             </div>
-            <div className="flex items-center gap-1.5 text-xs text-slate-500">
+            <div className="flex items-center gap-1.5 text-xs text-[#374151]">
               <span>Showing {filteredSegments.length} active segments</span>
               {searchFilter && (
                 <button
